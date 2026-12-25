@@ -3,7 +3,8 @@
    Each screen lives in its own file and is loaded only when opened.
    ═══════════════════════════════════════════════════ */
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
-import { supabase, authLink } from './supabase';
+import { authLink } from './authLink';
+import { loadSupabase } from './lib/supabaseLazy';
 import { usePrefs } from './lib/prefs';
 import TopBar from './components/TopBar';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -15,15 +16,19 @@ const MasteryModule = lazy(loadStudy);
 
 /* Speed: start downloading the first screen right away, while the session is being
    checked, instead of after. A saved login means the study screen; otherwise the landing page. If the guess is wrong the other screen loads as before. */
+let hasLogin = false;
 try {
-  const hasLogin = Object.keys(localStorage).some((k) => /^sb-.+-auth-token$/.test(k));
+  hasLogin = Object.keys(localStorage).some((k) => /^sb-.+-auth-token$/.test(k));
   if (hasLogin) {
+    loadSupabase().catch(() => {});
     loadStudy().catch(() => {});
     fetch('/api/claude', { method: 'OPTIONS' }).catch(() => {}); // wakes the AI server so the first answer doesn't wait for it
   } else {
     loadLanding().catch(() => {});
   }
-} catch { /* storage blocked: screens load on demand */ }
+} catch { hasLogin = true; /* storage blocked: check the session before choosing a screen */ }
+/* With no saved login and nothing coming from an email link, there is no session to wait for. */
+const mayHaveSession = hasLogin || !!authLink.type || !!authLink.error || /[?&#](code|access_token)=/.test(window.location.href);
 const ReviewMode = lazy(() => import('./views/Review'));
 const KnowledgeMap = lazy(() => import('./views/KnowledgeMap'));
 const ProfileScreen = lazy(() => import('./views/Profile'));
@@ -50,7 +55,7 @@ export default function App() {
   const t = COPY[lang] || COPY.en;
 
   const [session, setSession] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(mayHaveSession);
   const [account, setAccount] = useState(null); // { username, level, role }
   const [view, setView] = useState('study');
   const [pendingLoad, setPendingLoad] = useState(null);
@@ -58,6 +63,7 @@ export default function App() {
   const [needsNewPassword, setNeedsNewPassword] = useState(false);
   const [dueCount, setDueCount] = useState(0);
   const loadedFor = useRef(null);
+  const client = useRef(null); // set as soon as the account library arrives; a session can't exist before
 
   const userId = session?.user?.id || null;
   const isAdmin = account?.role === 'admin';
@@ -66,7 +72,7 @@ export default function App() {
   const loadDueCount = useCallback(async (uid) => {
     if (!uid) return;
     try {
-      const { count, error } = await supabase
+      const { count, error } = await client.current
         .from('review_cards')
         .select('id', { count: 'exact', head: true })
         .eq('user_id', uid)
@@ -87,13 +93,13 @@ export default function App() {
         try { pending = JSON.parse(raw); } catch { pending = null; }
         if (!pending?.email) pending = { name: raw, email: localStorage.getItem('mm_last_email') }; // saved by the previous version
         if (String(pending.email).toLowerCase() === String(email).toLowerCase()) {
-          const { error } = await supabase.from('profiles').update({ username: String(pending.name).slice(0, 40) }).eq('id', uid);
+          const { error } = await client.current.from('profiles').update({ username: String(pending.name).slice(0, 40) }).eq('id', uid);
           if (!error) localStorage.removeItem('mm_pending_username');
         }
       }
     } catch { /* ignore */ }
     try {
-      const { data } = await supabase.from('profiles').select('username, level, role').eq('id', uid).maybeSingle();
+      const { data } = await client.current.from('profiles').select('username, level, role').eq('id', uid).maybeSingle();
       setAccount(data || {});
     } catch (e) {
       console.error('Could not load profile:', e);
@@ -103,33 +109,39 @@ export default function App() {
 
   /* ── Session ── */
   useEffect(() => {
+    let alive = true;
+    let subscription = null;
     // If Supabase is unreachable (e.g. the project is paused) getSession can hang;
     // without the timeout the app would stay on the loading screen forever.
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Supabase getSession timeout')), 8000));
-    Promise.race([supabase.auth.getSession(), timeout])
+    const ready = loadSupabase().then((supabase) => {
+      client.current = supabase;
+      if (!alive) return supabase;
+      ({ data: { subscription } } = supabase.auth.onAuthStateChange((event, next) => {
+        if (event === 'PASSWORD_RECOVERY') { setNeedsNewPassword(true); return; }
+        setSession(next);
+        if (event === 'USER_UPDATED' && next) {
+          // Never await Supabase inside this callback (it can deadlock the client): defer it.
+          setTimeout(() => {
+            supabase.from('profiles').update({ email: next.user.email }).eq('id', next.user.id).then(() => {});
+          }, 0);
+        }
+      }));
+      return supabase;
+    });
+    Promise.race([ready.then((supabase) => supabase.auth.getSession()), timeout])
       .then(({ data }) => {
-        // The PASSWORD_RECOVERY event below can fire before this screen is listening, so check the link too.
+        // The PASSWORD_RECOVERY event can fire before this screen is listening, so check the link too.
         if (authLink.type === 'recovery' && data.session) setNeedsNewPassword(true);
         setSession(data.session);
       })
       .catch((err) => { console.error('Could not restore session:', err); setSession(null); })
       .finally(() => {
         // Clean the address bar only now: the client needs the link's data to open the session.
-        if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
+        if (window.location.hash && mayHaveSession) window.history.replaceState(null, '', window.location.pathname);
         setLoading(false);
       });
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, next) => {
-      if (event === 'PASSWORD_RECOVERY') { setNeedsNewPassword(true); return; }
-      setSession(next);
-      if (event === 'USER_UPDATED' && next) {
-        // Never await Supabase inside this callback (it can deadlock the client): defer it.
-        setTimeout(() => {
-          supabase.from('profiles').update({ email: next.user.email }).eq('id', next.user.id).then(() => {});
-        }, 0);
-      }
-    });
-    return () => subscription.unsubscribe();
+    return () => { alive = false; subscription?.unsubscribe(); };
   }, []);
 
   /* ── Account data: once per signed-in user (not on every token refresh) ── */
@@ -160,7 +172,7 @@ export default function App() {
   }, [userId, loadDueCount]);
 
   const handleLogout = async () => {
-    try { await supabase.auth.signOut(); } catch (e) { console.error(e); }
+    try { await client.current.auth.signOut(); } catch (e) { console.error(e); }
     setSession(null); setNeedsNewPassword(false);
   };
 
@@ -169,7 +181,7 @@ export default function App() {
 
   if (needsNewPassword) return (
     <Suspense fallback={splash}>
-      <ResetPasswordScreen onDone={() => { setNeedsNewPassword(false); supabase.auth.signOut(); }} />
+      <ResetPasswordScreen onDone={() => { setNeedsNewPassword(false); client.current.auth.signOut(); }} />
     </Suspense>
   );
 
