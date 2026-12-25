@@ -15,6 +15,7 @@
  * Admin accounts and the caller's own account are never touched by these commands.
  */
 const { createClient } = require('@supabase/supabase-js');
+const { allowedOrigin, preflight, bearerToken, readBody } = require('./_lib/http');
 
 const PUBLIC_ANON_KEY = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY
   || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxkeXd4b3hhbnVsbW5qdGNtdWNnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQzODY3MDUsImV4cCI6MjA4OTk2MjcwNX0.A9L18tI9xEAy66n7kfMu6wSNjWvVNjaq1wcc7j-EVi4';
@@ -75,16 +76,7 @@ const shape = (u) => ({
 });
 
 async function handler(req, res) {
-  const origin = req.headers.origin;
-  if (origin) {
-    let sameSite = false;
-    try { sameSite = new URL(origin).host === req.headers.host || /^https?:\/\/localhost(:\d+)?$/.test(origin); } catch (_) { /* malformed */ }
-    if (sameSite) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Vary', 'Origin'); }
-  }
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  if (preflight(req, res)) return undefined;
 
   const SB_URL = process.env.SUPABASE_URL || 'https://ldywxoxanulmnjtcmucg.supabase.co';
   const SB_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -94,27 +86,27 @@ async function handler(req, res) {
   const admin = createClient(SB_URL, SB_SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 
   /* ── Caller must be an admin ── */
-  const token = (req.headers.authorization || '').replace('Bearer ', '');
+  const token = bearerToken(req);
   if (!token) return res.status(401).json({ error: 'Not authenticated.' });
   let caller;
   try {
     const { data, error } = await admin.auth.getUser(token);
     if (error || !data?.user) return res.status(401).json({ error: 'Invalid session.' });
     caller = data.user;
-    const { data: row } = await admin.from('profiles').select('role').eq('id', caller.id).maybeSingle();
+    const { data: row, error: roleErr } = await admin.from('profiles').select('role').eq('id', caller.id).maybeSingle();
+    if (roleErr) throw roleErr;
     if (row?.role !== 'admin') return res.status(403).json({ error: 'Admins only.' });
   } catch (e) {
     console.error('admin-users auth failed:', e);
     return res.status(503).json({ error: 'Could not verify your session.' });
   }
 
-  let body;
-  try { body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {}); } catch (_) { body = {}; }
+  const body = readBody(req) || {};
   const action = body.action;
 
   try {
     if (action === 'stats') {
-      return res.status(200).json(await usageStats(admin, Number(body.tzOffset) || 0));
+      return res.status(200).json(await usageStats(admin, Math.max(-840, Math.min(840, Number(body.tzOffset) || 0))));
     }
 
     if (action === 'list') {
@@ -123,7 +115,8 @@ async function handler(req, res) {
     }
 
     /* Targets: admins and the caller are always excluded. */
-    const { data: admins } = await admin.from('profiles').select('id').eq('role', 'admin');
+    const { data: admins, error: adminsErr } = await admin.from('profiles').select('id').eq('role', 'admin');
+    if (adminsErr) throw adminsErr; // without this list, another admin could be deleted by mistake
     const protectedIds = new Set([caller.id, ...(admins || []).map((a) => a.id)]);
 
     let ids;
@@ -133,7 +126,8 @@ async function handler(req, res) {
       const users = await listAllUsers(admin);
       ids = users.filter((u) => !(u.email_confirmed_at || u.confirmed_at) && new Date(u.created_at).getTime() < cutoff).map((u) => u.id);
     } else {
-      ids = Array.isArray(body.ids) ? body.ids.filter((x) => typeof x === 'string').slice(0, MAX_IDS) : [];
+      ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((x) => typeof x === 'string'))] : [];
+      if (ids.length > MAX_IDS) return res.status(400).json({ error: `Too many users at once (max ${MAX_IDS}).` });
     }
     const skipped = ids.filter((id) => protectedIds.has(id));
     ids = ids.filter((id) => !protectedIds.has(id));
@@ -151,7 +145,7 @@ async function handler(req, res) {
       });
     } else if (action === 'resend') {
       const anon = createClient(SB_URL, PUBLIC_ANON_KEY, { auth: { persistSession: false } });
-      const redirect = origin || (req.headers.host ? 'https://' + req.headers.host : undefined);
+      const redirect = allowedOrigin(req) || (req.headers.host ? 'https://' + req.headers.host : undefined);
       for (const id of ids) await run(id, async () => {
         const { data, error: ge } = await admin.auth.admin.getUserById(id);
         if (ge) throw ge;
@@ -163,9 +157,14 @@ async function handler(req, res) {
       });
     } else if (action === 'delete' || action === 'purge') {
       for (const id of ids) await run(id, async () => {
+        const { data: profile } = await admin.from('profiles').select('*').eq('id', id).maybeSingle();
         await admin.from('profiles').delete().eq('id', id); // in case there's no ON DELETE CASCADE
         const { error } = await admin.auth.admin.deleteUser(id);
-        if (error) throw error;
+        if (error) {
+          // Put the profile back: without it, a blocked user would keep the login and lose the block.
+          if (profile) await admin.from('profiles').insert(profile);
+          throw error;
+        }
       });
     } else if (action === 'role') {
       if (!['user', 'blocked'].includes(body.role)) return res.status(400).json({ error: 'Invalid role.' });

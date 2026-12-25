@@ -5,6 +5,7 @@ import { usePrefs } from '../lib/prefs';
 import { reviewCard, sm2Update, isDue, masteryLevel, MASTERY_LABEL } from '../srs';
 import { postClaude, textOf, apiError } from '../lib/api';
 import { subjectName } from '../theme';
+import { MathText, formatMath } from '../module/math';
 
 const SESSION_SIZE = 5;
 
@@ -113,6 +114,7 @@ export default function ReviewMode({ session, onDone, onProgress }) {
   const [lastRating, setLastRating] = useState(null);
   const [rateError, setRateError] = useState('');
   const answerRef = useRef(null);
+  const saving = useRef(false); // state updates too late to stop two quick key presses from rating twice
 
   const loadDue = useCallback(async () => {
     setLoading(true); setLoadError(false);
@@ -162,21 +164,22 @@ export default function ReviewMode({ session, onDone, onProgress }) {
   useEffect(() => { if (phase === 'answering') answerRef.current?.focus({ preventScroll: true }); }, [phase]);
 
   const rate = useCallback(async (rating) => {
-    if (submitting || !card) return;
+    if (saving.current || !card) return;
+    saving.current = true;
     setSubmitting(true); setLastRating(rating); setRateError('');
     const saved = await reviewCard(supabase, card.id, rating, card);
     if (!saved) {
-      setRateError(t.rateFailed); setLastRating(null); setSubmitting(false);
+      setRateError(t.rateFailed); setLastRating(null); setSubmitting(false); saving.current = false;
       return;
     }
     setResults((prev) => [...prev, { rating, topic: card.topic }]);
     onProgress?.();
     setTimeout(() => {
-      setSubmitting(false); setLastRating(null);
+      setSubmitting(false); setLastRating(null); saving.current = false;
       if (current + 1 >= cards.length) setDone(true);
       else setCurrent((n) => n + 1);
     }, 320);
-  }, [submitting, card, current, cards.length, onProgress, t.rateFailed]);
+  }, [card, current, cards.length, onProgress, t.rateFailed]);
 
   /* Keyboard: 1–4 to rate once the answer is showing. */
   useEffect(() => {
@@ -305,7 +308,7 @@ export default function ReviewMode({ session, onDone, onProgress }) {
 
           {phase === 'answering' && (
             <form onSubmit={(e) => { e.preventDefault(); setPhase('revealed'); }} style={{ display: 'contents' }}>
-              <p className="rv-q">{qa.question}</p>
+              <p className="rv-q"><MathText>{formatMath(qa.question)}</MathText></p>
               <textarea ref={answerRef} className="textarea" rows={4} value={userAnswer} placeholder={t.answerPH} aria-label={t.answerLabel}
                 onChange={(e) => setUserAnswer(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); setPhase('revealed'); } }} />
@@ -315,10 +318,10 @@ export default function ReviewMode({ session, onDone, onProgress }) {
 
           {phase === 'revealed' && (
             <>
-              <p className="rv-q">{qa.question}</p>
+              <p className="rv-q"><MathText>{formatMath(qa.question)}</MathText></p>
               <div className="rv-ans"><b>{t.yours}</b>{userAnswer.trim() || <span className="muted">{t.skipped}</span>}</div>
               {qa.modelAnswer
-                ? <div className="rv-ans is-model"><b>{t.model}</b>{qa.modelAnswer}</div>
+                ? <div className="rv-ans is-model"><b>{t.model}</b><MathText>{formatMath(qa.modelAnswer)}</MathText></div>
                 : <div className="alert">{t.noModel}</div>}
             </>
           )}

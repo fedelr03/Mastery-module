@@ -23,8 +23,25 @@ function playDing(){
 }
 
 /* ═══════════ PDF reader ═══════════ */
-let pdfL=false;function loadPdfJs(){return new Promise((r,j)=>{if(pdfL&&window.pdfjsLib){r(window.pdfjsLib);return;}const s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";s.onload=()=>{window.pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";pdfL=true;r(window.pdfjsLib);};s.onerror=()=>j(new Error("fail"));document.head.appendChild(s);});}
-async function extractPdfText(buf){const lib=await loadPdfJs();const pdf=await lib.getDocument({data:buf}).promise;let o="";for(let i=1;i<=pdf.numPages;i++){const pg=await pdf.getPage(i);const tc=await pg.getTextContent();o+=tc.items.map(x=>x.str).join(" ")+"\n";}return o.trim();}
+/* pdf.js ships with the app instead of being downloaded from another site when needed. The old
+   copy (3.11) had a hole that let a crafted PDF run code in the page (CVE-2024-4367). */
+const MAX_FILE_MB=20;
+const MAX_FILE_CHARS=20000;/* the AI reads the first 5,000, so there's no point in going through a whole book */
+const MAX_PDF_PAGES=60;
+async function extractPdfText(buf){
+  const [lib,worker]=await Promise.all([import("pdfjs-dist/legacy/build/pdf.min.mjs"),import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url")]);
+  lib.GlobalWorkerOptions.workerSrc=worker.default;
+  const task=lib.getDocument({data:new Uint8Array(buf),isEvalSupported:false});
+  try{
+    const pdf=await task.promise;
+    let o="";
+    for(let i=1;i<=Math.min(pdf.numPages,MAX_PDF_PAGES)&&o.length<MAX_FILE_CHARS;i++){
+      const pg=await pdf.getPage(i);const tc=await pg.getTextContent();
+      o+=tc.items.map(x=>x.str||"").join(" ")+"\n";
+    }
+    return o.trim().slice(0,MAX_FILE_CHARS);
+  }finally{task.destroy();}
+}
 
 /* ═══════════ Robust JSON parser (handles truncation) ═══════════ */
 function safeParseJSON(raw){
@@ -39,7 +56,7 @@ function safeParseJSON(raw){
   // If truncated, try to repair
   // 1) Remove any incomplete string at the end (cut mid-value)
   s=s.replace(/,\s*"[^"]*$/,"");           // trailing incomplete key
-  s=s.replace(/:\s*"[^"]*$/,"\":\"\"");     // trailing incomplete string value - close it
+  s=s.replace(/:\s*"[^"]*$/,":\"\"");     // trailing incomplete string value - close it
   s=s.replace(/:\s*$/,"");                  // trailing colon with no value
   s=s.replace(/,\s*$/,"");                  // trailing comma
   // 2) Find last complete structure
@@ -79,4 +96,4 @@ function safeParseJSON(raw){
 }
 
 
-export { playDing, extractPdfText, safeParseJSON };
+export { playDing, extractPdfText, safeParseJSON, MAX_FILE_MB, MAX_FILE_CHARS };

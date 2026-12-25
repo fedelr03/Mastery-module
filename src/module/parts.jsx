@@ -229,7 +229,7 @@ export function FeynmanPrompt({ topic, keyConcepts, lang, t, onDone }) {
     if (!ready || grading) return;
     setGrading(true); setFailed(false);
     try {
-      const concepts = (keyConcepts || []).map((kc) => kc.title || kc).slice(0, 6).join(', ');
+      const concepts = (keyConcepts || []).map((kc) => kc?.title || '').filter(Boolean).slice(0, 6).join(', ');
       const system = lang === 'es'
         ? 'Sos un tutor evaluando si el estudiante entendió el tema. Respondé SOLO con un objeto JSON válido, sin markdown, sin texto extra.'
         : 'You are a tutor evaluating student understanding. Respond ONLY with a valid JSON object, no markdown, no extra text.';
@@ -287,7 +287,7 @@ export function FeynmanPrompt({ topic, keyConcepts, lang, t, onDone }) {
     <div className="feyn">
       <div className="feyn-head"><h3>{t.feynmanTitle}</h3></div>
       <p>{t.feynmanSub.replace('{topic}', topic)}</p>
-      <textarea className="textarea" rows={4} value={answer} placeholder={t.feynmanPlaceholder}
+      <textarea className="textarea" rows={4} maxLength={5000} value={answer} placeholder={t.feynmanPlaceholder}
         aria-label={t.feynmanTitle} onChange={(e) => setAnswer(e.target.value)} />
       {failed && (
         <div className="alert alert-error" role="alert" style={{ marginTop: 10 }}>

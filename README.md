@@ -21,12 +21,20 @@ Producción: <https://mastery-module.vercel.app>
 
 Los controla `api/claude.js` contra la tabla `usage_logs`, así valen aunque Vercel use varios servidores. Cada pedido
 reserva su fila antes de llamar a la IA, así que los pedidos en curso también cuentan. Valores en `LIMITS`:
-$0,40 por usuario por día (UTC), 20 llamadas por minuto y 200 por hora. Los admins no tienen límite.
+$0,40 por usuario por día (UTC), 20 llamadas por minuto y 200 por hora. Los admins no tienen límite. Si la base no
+responde, el pedido se rechaza en vez de pasar sin control.
+
+## Seguridad
+
+- Permisos de la base: `supabase/seguridad.sql` (se corre a mano en el SQL Editor de Supabase) y `supabase/revisar.sql` (solo lectura).
+- `api/_lib/validate.js` define qué puede mandar el navegador a la IA; lo que no está en esa lista se rechaza.
+- Headers y Content-Security-Policy en `vercel.json`. Si se cambia el script de `index.html` hay que actualizar su hash
+  (`tests/headers.test.js` avisa). Un servicio externo nuevo también hay que agregarlo ahí.
 
 ## Variables de entorno (Vercel)
 
 - `ANTHROPIC_API_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY` (límites, registro de uso y panel de admin)
+- `SUPABASE_SERVICE_ROLE_KEY` (obligatoria: límites, registro de uso y panel de admin)
 - `SUPABASE_URL` y `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` (opcionales; hay valores por defecto)
 
 ## Desarrollo

@@ -75,6 +75,66 @@ describe('/api/claude', () => {
     db.tables.profiles[0].role = 'blocked';
     expect((await call(api, { token: forged, body: { ...body, _meta: { ...body._meta, topic: 'forged' } } })).status).toBe(403);
   });
+  it('can not be used without logging in', async () => {
+    expect((await call(api, { body })).status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('rejects made-up modes ("pending" rows were left out of the budget)', async () => {
+    for (const mode of ['pending', 'cached', '', undefined, { a: 1 }]) {
+      expect((await call(api, { token: 'u1', body: { ...body, _meta: { mode, topic: 'x' } } })).status).toBe(400);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('rejects bodies that are not a single text message', async () => {
+    const m = (messages, extra = {}) => ({ messages, _meta: body._meta, ...extra });
+    const bad = [null, 'null', '[]', '{', {}, m([]), m([{ role: 'assistant', content: 'x' }]),
+      m([{ role: 'user', content: [{ type: 'image' }] }]), m([...body.messages, ...body.messages]),
+      m([{ role: 'user', content: 'x'.repeat(20001) }]), m(body.messages, { system: [{ type: 'text', text: 'x' }] }),
+      m(body.messages, { system: 'x'.repeat(40001) })];
+    for (const b of bad) expect((await call(api, { token: 'u1', body: b })).status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('extra fields never reach the Claude API', async () => {
+    await call(api, { token: 'u1', body: { ...body, stream: true, mcp_servers: [{}], service_tier: 'x', container: 'y', _meta: { ...body._meta, topic: 'extra' }, messages: [{ role: 'user', content: 'extra' }] } });
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(Object.keys(sent).sort()).toEqual(['max_tokens', 'messages', 'model', 'output_config', 'thinking']);
+  });
+  it('a batch of simultaneous requests can not all slip past the budget', async () => {
+    db.tables.usage_logs.push(log({ estimated_cost: api.LIMITS.dailyCost - 0.01, created_at: ago(1000) }));
+    const all = await Promise.all(Array.from({ length: 4 }, (_, i) => call(api, { token: 'u1', body: { ...body, messages: [{ role: 'user', content: 'burst ' + i }] } })));
+    expect(all.filter((r) => r.status === 200).length).toBeLessThanOrEqual(1);
+  });
+  it('refuses instead of working without limits when the database fails', async () => {
+    const from = db.from; let broken = '';
+    const client = { from: (t) => (t === broken ? { select: () => { throw new Error('db'); }, insert: () => { throw new Error('db'); } } : from(t)), auth: { getUser: async () => ({ data: { user: USER } }) } };
+    api = loadWithFakeSupabase('../api/claude.js', () => client);
+    broken = 'usage_logs';
+    expect((await call(api, { token: 'u1', body })).status).toBe(503);
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    expect((await call(api, { token: 'u1', body })).status).toBe(500);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('does not show provider errors to users', async () => {
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ error: { type: 'x', message: 'credit balance is too low' } }), { status: 403 }));
+    const r = await call(api, { token: 'u1', body: { ...body, messages: [{ role: 'user', content: 'prov' }] } });
+    expect(r.status).toBe(502);
+    expect(JSON.stringify(r.body)).not.toMatch(/credit/);
+    expect(db.tables.usage_logs).toHaveLength(0);
+  });
+  it('refused answers still count, because they are billed', async () => {
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ content: [], usage: { input_tokens: 1000, output_tokens: 5 }, stop_reason: 'refusal' }), { status: 200 }));
+    expect((await call(api, { token: 'u1', body: { ...body, messages: [{ role: 'user', content: 'ref' }] } })).status).toBe(422);
+    expect(db.tables.usage_logs[0].estimated_cost).toBeGreaterThan(0);
+  });
+  it('other websites get no CORS permission, nor does localhost in production', async () => {
+    const { allowedOrigin } = await import('../api/_lib/http.js').then((m) => m.default || m);
+    const o = (origin) => allowedOrigin({ headers: { origin, host: 'app.com' } });
+    expect(o('https://evil.com')).toBeNull();
+    expect(o('https://app.com')).toBe('https://app.com');
+    process.env.VERCEL_ENV = 'production';
+    expect(o('http://localhost:3000')).toBeNull();
+    delete process.env.VERCEL_ENV;
+  });
   it('blocked users get 403', async () => {
     db.tables.profiles[0].role = 'blocked';
     expect((await call(api, { token: 'u1', body })).status).toBe(403);

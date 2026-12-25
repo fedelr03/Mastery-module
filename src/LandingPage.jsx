@@ -95,7 +95,7 @@ const T = {
     loginSub: 'Iniciá sesión para seguir estudiando.', signupSub: 'Con tu email, en menos de un minuto.',
     username: 'Nombre de usuario', usernamePH: 'Cómo te van a ver los demás',
     email: 'Email', password: 'Contraseña', confirmPW: 'Repetí la contraseña',
-    pwPH: 'Mínimo 6 caracteres', confirmPH: 'La misma de arriba',
+    pwPH: 'Mínimo 8 caracteres', confirmPH: 'La misma de arriba',
     loginBtn: 'Iniciar sesión', signupBtn: 'Crear cuenta gratis',
     toSignup: '¿No tenés cuenta? Creá una', toLogin: '¿Ya tenés cuenta? Iniciá sesión',
     forgotPW: 'Me olvidé la contraseña', forgotTitle: 'Recuperar contraseña',
@@ -107,6 +107,7 @@ const T = {
     signupOk: 'Cuenta creada. Te mandamos un email para confirmarla; después ya podés iniciar sesión.',
     pwMismatch: 'Las contraseñas no coinciden.',
     emailConfirmed: 'Email confirmado. Ya podés iniciar sesión.',
+    linkExpired: 'Ese link venció o ya se usó. Si era para cambiar la contraseña, pedí uno nuevo.',
     errInvalid: 'El email o la contraseña no son correctos.',
     errNotConfirmed: 'Todavía no confirmaste tu email. Buscá el mensaje que te mandamos (fijate en spam).',
     errRate: 'Hiciste varios intentos seguidos. Esperá un minuto y probá de nuevo.',
@@ -183,7 +184,7 @@ const T = {
     loginSub: 'Log in to keep studying.', signupSub: 'With your email, in under a minute.',
     username: 'Username', usernamePH: 'How others will see you',
     email: 'Email', password: 'Password', confirmPW: 'Repeat password',
-    pwPH: 'At least 6 characters', confirmPH: 'Same as above',
+    pwPH: 'At least 8 characters', confirmPH: 'Same as above',
     loginBtn: 'Log in', signupBtn: 'Create free account',
     toSignup: 'No account yet? Create one', toLogin: 'Already have an account? Log in',
     forgotPW: 'I forgot my password', forgotTitle: 'Reset password',
@@ -195,6 +196,7 @@ const T = {
     signupOk: 'Account created. We sent you an email to confirm it; after that you can log in.',
     pwMismatch: "Passwords don't match.",
     emailConfirmed: 'Email confirmed. You can log in now.',
+    linkExpired: 'That link expired or was already used. If it was for changing your password, request a new one.',
     errInvalid: 'The email or password is not correct.',
     errNotConfirmed: "You haven't confirmed your email yet. Look for the message we sent you (check spam).",
     errRate: 'Too many attempts in a row. Wait a minute and try again.',
@@ -204,6 +206,9 @@ const T = {
 };
 
 /* Supabase auth errors come in English; show them in the user's language. */
+/* Browsers with storage blocked throw on access; the page must still load. */
+const readStored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+
 function authErrorText(err, t) {
   const m = String(err?.message || '');
   if (/invalid login credentials/i.test(m)) return t.errInvalid;
@@ -384,14 +389,14 @@ const css = (TH) => `
 `;
 
 /* ═══════════ PAGE ═══════════ */
-export default function LandingPage({ confirmedEmail, initialForm }) {
+export default function LandingPage({ confirmedEmail, linkError, initialForm }) {
   const { lang, dark, setLang: changeLang, setDark } = usePrefs();
   const [scrolled, setScrolled] = useState(false);
   const [interest, setInterest] = useState('futbol');
   const [swapKey, setSwapKey] = useState(0);
 
-  const [isReturning, setIsReturning] = useState(() => localStorage.getItem('mm_returning') === '1');
-  const [rememberedEmail, setRememberedEmail] = useState(() => localStorage.getItem('mm_last_email') || '');
+  const [isReturning, setIsReturning] = useState(() => readStored('mm_returning') === '1');
+  const [rememberedEmail, setRememberedEmail] = useState(() => readStored('mm_last_email') || '');
   const handleClearReturning = () => { setIsReturning(false); setRememberedEmail(''); };
   const [authMode, setAuthMode] = useState(() => (isReturning && !initialForm ? 'login' : initialForm || 'signup'));
   const [authForgot, setAuthForgot] = useState(false);
@@ -614,7 +619,7 @@ export default function LandingPage({ confirmedEmail, initialForm }) {
             </div>
             <AuthForm
               TH={TH} dark={dark} lang={lang} t={t}
-              confirmedEmail={confirmedEmail}
+              confirmedEmail={confirmedEmail} linkError={linkError}
               mode={authMode} setMode={setAuthMode}
               forgot={authForgot} setForgot={setAuthForgot}
               isReturning={isReturning} rememberedEmail={rememberedEmail}
@@ -649,7 +654,7 @@ function Shot({ name, dark, lang, alt, url, eager }) {
 }
 
 /* ═══════════ AUTH FORM ═══════════ */
-function AuthForm({ TH, dark, lang, t, confirmedEmail, mode, setMode, forgot, setForgot, isReturning, rememberedEmail, onClearReturning }) {
+function AuthForm({ TH, dark, lang, t, confirmedEmail, linkError, mode, setMode, forgot, setForgot, isReturning, rememberedEmail, onClearReturning }) {
   const isLogin = mode === 'login';
   const isForgot = !!forgot;
 
@@ -664,9 +669,10 @@ function AuthForm({ TH, dark, lang, t, confirmedEmail, mode, setMode, forgot, se
   const emailRef = useRef(null);
   const passwordRef = useRef(null);
 
-  useEffect(() => {
-    if (confirmedEmail) setSuccess(t.emailConfirmed);
-  }, [lang, confirmedEmail]);
+  /* Result of the email link that opened the page, until the form has something newer to say. */
+  const [linkNote, setLinkNote] = useState(true);
+  const shownError = error || (linkNote && linkError && !success ? t.linkExpired : '');
+  const shownSuccess = success || (linkNote && confirmedEmail && !error ? t.emailConfirmed : '');
 
   useEffect(() => {
     if (isReturning && isLogin && !isForgot && email && passwordRef.current) {
@@ -687,6 +693,7 @@ function AuthForm({ TH, dark, lang, t, confirmedEmail, mode, setMode, forgot, se
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setLinkNote(false);
     setLoading(true); setError(''); setSuccess('');
     try {
       if (isForgot) {
@@ -705,7 +712,7 @@ function AuthForm({ TH, dark, lang, t, confirmedEmail, mode, setMode, forgot, se
         if (data?.user?.identities?.length === 0) {
           setError(t.emailExists);
         } else {
-          if (username.trim()) localStorage.setItem('mm_pending_username', username.trim());
+          if (username.trim()) localStorage.setItem('mm_pending_username', JSON.stringify({ name: username.trim(), email: email.trim() }));
           localStorage.setItem('mm_last_email', email);
           setSuccess(t.signupOk);
         }
@@ -738,7 +745,7 @@ function AuthForm({ TH, dark, lang, t, confirmedEmail, mode, setMode, forgot, se
         {!isLogin && !isForgot && (
           <div style={{ marginBottom: 14 }}>
             <label htmlFor="mm-username" style={label}>{t.username}</label>
-            <input id="mm-username" type="text" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder={t.usernamePH} style={input} />
+            <input id="mm-username" type="text" maxLength={40} autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder={t.usernamePH} style={input} />
           </div>
         )}
         <div style={{ marginBottom: 14 }}>
@@ -749,19 +756,19 @@ function AuthForm({ TH, dark, lang, t, confirmedEmail, mode, setMode, forgot, se
           <div style={{ marginBottom: 14 }}>
             <label htmlFor="mm-password" style={label}>{t.password}</label>
             <input id="mm-password" ref={passwordRef} type="password" autoComplete={isLogin ? 'current-password' : 'new-password'} value={password} onChange={(e) => setPassword(e.target.value)} required
-              placeholder={isLogin ? '' : t.pwPH} minLength={6} style={input} />
+              placeholder={isLogin ? '' : t.pwPH} minLength={isLogin ? undefined : 8} style={input} />
           </div>
         )}
         {!isLogin && !isForgot && (
           <div style={{ marginBottom: 18 }}>
             <label htmlFor="mm-confirm" style={label}>{t.confirmPW}</label>
             <input id="mm-confirm" type="password" autoComplete="new-password" value={confirmPW} onChange={(e) => setConfirmPW(e.target.value)} required
-              placeholder={t.confirmPH} minLength={6} style={input} />
+              placeholder={t.confirmPH} minLength={8} style={input} />
           </div>
         )}
 
-        {error && <div role="alert" style={{ padding: '10px 12px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', borderRadius: 8, color: TH.red, fontSize: 14, marginBottom: 14 }}>{error}</div>}
-        {success && <div role="status" style={{ padding: '10px 12px', background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.25)', borderRadius: 8, color: TH.green, fontSize: 14, marginBottom: 14 }}>{success}</div>}
+        {shownError && <div role="alert" style={{ padding: '10px 12px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', borderRadius: 8, color: TH.red, fontSize: 14, marginBottom: 14 }}>{shownError}</div>}
+        {shownSuccess && <div role="status" style={{ padding: '10px 12px', background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.25)', borderRadius: 8, color: TH.green, fontSize: 14, marginBottom: 14 }}>{shownSuccess}</div>}
 
         <button type="submit" disabled={loading} className="lp-btn lp-btn-primary" style={{ width: '100%', opacity: loading ? 0.6 : 1, cursor: loading ? 'wait' : 'pointer' }}>
           {loading ? '…' : isForgot ? t.sendReset : isLogin ? t.loginBtn : t.signupBtn}

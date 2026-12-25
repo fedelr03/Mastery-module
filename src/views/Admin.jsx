@@ -187,7 +187,12 @@ export default function AdminDashboard() {
   const runAsk = async () => {
     const a = ask; setAsk(null); setBusy(true); setError(''); setNotice('');
     try {
-      const r = await adminApi({ action: a.action, ids: a.ids, role: a.role, days: a.days });
+      // The server takes up to 200 users per request; more than that used to be left out without a word.
+      const r = { done: [], failed: [], skipped: [] };
+      for (let i = 0; i === 0 || i < a.ids.length; i += 100) {
+        const part = await adminApi({ action: a.action, ids: a.ids.slice(i, i + 100), role: a.role, days: a.days });
+        ['done', 'failed', 'skipped'].forEach((k) => r[k].push(...part[k]));
+      }
       let msg = t.result.replace('{ok}', r.done.length);
       if (r.failed.length) msg += t.resultFail.replace('{f}', r.failed.length) + ' (' + r.failed[0].error + ')';
       if (r.skipped.length) msg += t.resultSkip.replace('{s}', r.skipped.length);

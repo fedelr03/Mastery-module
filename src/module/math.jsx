@@ -50,7 +50,10 @@ function formatMath(text){
   /* ── Prose rescue: last-resort catches for banned phrases ─── */
   s=s.replace(/([a-zA-Z0-9\u03B1-\u03C9])\s+squared\b/gi,"$1\u00B2");
   s=s.replace(/([a-zA-Z0-9\u03B1-\u03C9])\s+cubed\b/gi,"$1\u00B3");
-  s=s.replace(/([a-zA-Z0-9\u03B1-\u03C9])\s+times\s+([a-zA-Z0-9\u03B1-\u03C9(])/gi,"$1\u00A0\u00D7\u00A0$2");
+  /* These are also everyday words ("three times a week", "labor union", "the sum of"), so they only
+     become symbols next to something that is clearly math: a number, a single variable or a limit. */
+  const VAR="(?:\\d+(?:[.,]\\d+)?|(?<![a-zA-Z\u00C0-\u024F'\u2019])[b-hj-zB-HJ-Z\u03B1-\u03C9](?![a-zA-Z\u00C0-\u024F'\u2019]))";
+  s=s.replace(new RegExp("("+VAR+"|\\))\\s+times\\s+(?="+VAR+"|\\()","g"),"$1\u00A0\u00D7\u00A0");
   s=s.replace(/([a-zA-Z0-9\u03B1-\u03C9])\s+multiplied\s+by\s+([a-zA-Z0-9\u03B1-\u03C9(])/gi,"$1\u00A0\u00D7\u00A0$2");
   s=s.replace(/([a-zA-Z0-9\u03B1-\u03C9)%])\s+divided\s+by\s+([a-zA-Z0-9\u03B1-\u03C9(])/gi,"$1\u00A0\u00F7\u00A0$2");
   s=s.replace(/\bthe\s+square\s+root\s+of\s+([a-zA-Z0-9\u03B1-\u03C9]+)/gi,"\u221A{$1}");
@@ -64,10 +67,11 @@ function formatMath(text){
   s=s.replace(/\bphi\b/gi,"\u03C6");s=s.replace(/\brho\b/gi,"\u03C1");
   s=s.replace(new RegExp(AB+"tau"+AE,"gi"),"\u03C4");s=s.replace(/\bSigma\b/g,"\u03A3");
   s=s.replace(/\bDelta\b/g,"\u0394");s=s.replace(/\bOmega\b/g,"\u03A9");
-  s=s.replace(new RegExp(AB+"int"+AE,"g"),"\u222B");s=s.replace(new RegExp(AB+"sum"+AE,"g"),"\u2211");
-  s=s.replace(new RegExp(AB+"prod"+AE,"g"),"\u220F");s=s.replace(/\bpartial\b/gi,"\u2202");
+  const LIM="(?=\\s*[\\[_^\u2070-\u209C\u00B2\u00B3\u00B9\u1D62-\u1D65\u2C7C])";/* followed by limits or a sub/superscript */
+  s=s.replace(new RegExp(AB+"int"+LIM,"g"),"\u222B");s=s.replace(new RegExp(AB+"sum"+LIM,"g"),"\u2211");
+  s=s.replace(new RegExp(AB+"prod"+LIM,"g"),"\u220F");s=s.replace(/\bpartial(?=\s*\/|\s+[a-zA-Z](?![a-zA-Z']))/g,"\u2202");
   s=s.replace(/\bnabla\b/gi,"\u2207");s=s.replace(/\bforall\b/gi,"\u2200");
-  s=s.replace(/\bexists\b/gi,"\u2203");
+  s=s.replace(/\bexists(?=\s+[b-zB-Z](?![a-zA-Z']))/g,"\u2203");
   s=s.replace(/\bapprox\b/gi,"\u2248");s=s.replace(/~=/g,"\u2248");
   /* Statistics notation */
   s=s.replace(/\bxbar\b/gi,"x\u0304");s=s.replace(/\bx_bar\b/gi,"x\u0304");s=s.replace(/X_bar/g,"X\u0304");
@@ -84,8 +88,8 @@ function formatMath(text){
   s=s.replace(/\bpsi\b/gi,"\u03C8");s=s.replace(/\bxi\b/gi,"\u03BE");
   s=s.replace(/\bprop_to\b/gi,"\u221D");s=s.replace(/\bpropto\b/gi,"\u221D");
   s=s.replace(/\bemptyset\b/gi,"\u2205");s=s.replace(/\bnotin\b/gi,"\u2209");
-  s=s.replace(/\bsubset\b/gi,"\u2282");s=s.replace(/\bsuperset\b/gi,"\u2283");
-  s=s.replace(/\bunion\b/gi,"\u222A");s=s.replace(/\bintersect\b/gi,"\u2229");
+  for(const[word,sym]of[["subset","\u2282"],["superset","\u2283"],["union","\u222A"],["intersect","\u2229"]])
+    s=s.replace(new RegExp("(?<=(?<![a-zA-Z])[A-Z]|\\))\\s+"+word+"\\s+(?=[A-Z](?![a-zA-Z])|\\()","g")," "+sym+" ");
   /* ═══ STATS FORMULA RECOVERY: fix garbled API output ═══ */
   /* Garbled superscript parens: e⁽ → e^( */
   s=s.replace(/e\u207D/g,"e^(");s=s.replace(/\u207E/g,")");
@@ -160,8 +164,9 @@ function formatMath(text){
   /* Prime notation: f'(x), g'(x) — render with proper prime symbol */
   s=s.replace(/([a-zA-Z])''\(/g,"$1\u2033\u2060(");/* f''( → f″⁠( */
   s=s.replace(/([a-zA-Z])'\(/g,"$1\u2032\u2060(");/* f'( → f′⁠( */
-  s=s.replace(/([a-zA-Z])''/g,"$1\u2033");/* f'' → f″ */
-  s=s.replace(/([a-zA-Z])'/g,"$1\u2032");/* f' → f′ */
+  /* Only a lone letter: the apostrophe in "it's" or "don't" is not a prime. */
+  s=s.replace(/(?<![a-zA-Z\u00C0-\u024F'\u2019])([a-zA-Z])''(?![a-zA-Z'])/g,"$1\u2033");/* f'' → f″ */
+  s=s.replace(/(?<![a-zA-Z\u00C0-\u024F'\u2019])([a-zA-Z])'(?![a-zA-Z'])/g,"$1\u2032");/* f' → f′ */
   /* Catch any prime+paren combos that slipped through other paths */
   s=s.replace(/([a-zA-Z]\u2032)\((?!\u2060)/g,"$1\u2060(");
   s=s.replace(/([a-zA-Z]\u2033)\((?!\u2060)/g,"$1\u2060(");
@@ -227,7 +232,9 @@ const opSymStyle={fontSize:"1.35em",lineHeight:1};
 const opLimFontStyle={fontSize:"0.7em",lineHeight:1,opacity:0.85,fontFamily:"'JetBrains Mono',monospace"};
 
 function MathText({children}){
-  if(typeof children!=="string")return children||null;
+  /* The AI can send a number or a nested object where text was expected; an object would crash the screen. */
+  if(typeof children==="number")return <>{String(children)}</>;
+  if(typeof children!=="string")return Array.isArray(children)?<>{children.filter(c=>typeof c==="string"||typeof c==="number").join(" ")}</>:null;
   const s=children;
 
   /* ——— Pass 1: Bracket-notation limits: ∫[a,b], ∑[i=1,n], ∏[k=1,n] ——— */
@@ -384,7 +391,7 @@ function MathText({children}){
               }
               if(j>slashPos+1){den=input.slice(slashPos+1,j);denEnd=j;}
             }
-            if(den&&!FRAC_SKIP.test(den)&&!(PURE_NUM.test(tok1)&&PURE_NUM.test(den))&&!(isUnit(tok1)&&isUnit(den))){
+            if(den&&!FRAC_SKIP.test(den)&&!(/^y$/i.test(tok1)&&/^o$/i.test(den))/* "y/o" */&&!(PURE_NUM.test(tok1)&&PURE_NUM.test(den))&&!(isUnit(tok1)&&isUnit(den))){
               const renderPart=(t)=>{let r=processCombiningMarks(t);const ap=(items,fn)=>{if(typeof items==="string")return fn(items);if(Array.isArray(items))return items.map(x=>typeof x==="string"?fn(x):x).flat();return items;};r=ap(r,processRadicals);r=ap(r,processExponents);return r;};
               const before=input.slice(0,tokStart);
               const fracEl=<span key={"f"+tokStart} style={fracStyle}><span style={{padding:"0 3px"}}>{renderPart(tok1)}</span><span style={fracLine}/><span style={{padding:"0 3px"}}>{renderPart(den)}</span></span>;
