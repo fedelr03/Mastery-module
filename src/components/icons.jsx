@@ -52,3 +52,6 @@ export const IconRefresh = ({ size = 18 }) => (
 export const IconCheck = ({ size = 16 }) => (
   <svg {...base(size)}><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
 );
+export const IconDice = ({ size = 22 }) => (
+  <svg {...base(size)}><rect x="3.5" y="3.5" width="17" height="17" rx="2" /><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01" strokeWidth="2.8" /></svg>
+);

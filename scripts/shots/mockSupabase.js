@@ -1,8 +1,13 @@
 /* A stand-in for the Supabase client that answers from fixtures.js.
    Only implements what the app calls. Used only by the screenshot harness. */
-import { USER, PROFILE, HISTORY, CARDS } from './fixtures';
+import { USER, PROFILE, HISTORY as RAW, CARDS } from './fixtures';
+import { deepFmt } from '../../src/module/math';
 
-const session = { access_token: 'demo', user: USER };
+/* Saved topics go through the math formatter before being stored, as in the real app. */
+const HISTORY = RAW.map((r) => ({ ...r, content: r.content ? deepFmt(r.content) : r.content }));
+
+/* ?out=1 shows the landing page, signed out. */
+const session = new URLSearchParams(location.search).get('out') ? null : { access_token: 'demo', user: USER };
 
 const TABLES = { study_history: HISTORY, review_cards: CARDS, profiles: [{ id: USER.id, ...PROFILE }] };
 

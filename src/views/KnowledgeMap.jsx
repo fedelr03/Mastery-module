@@ -200,7 +200,7 @@ export default function KnowledgeMap({ session, onOpen, onReview, onStudy }) {
       <div className="stats">
         <div className="stat"><b>{topics.length}</b><span>{t.statTopics}</span></div>
         {counts.due > 0
-          ? <button type="button" className="stat is-accent" onClick={onReview}><b>{counts.due}</b><span>{t.statDue}</span><small>{t.reviewNow} →</small></button>
+          ? <button type="button" className="stat is-accent" onClick={onReview}><b>{counts.due}</b><span>{t.statDue}</span><small>{t.reviewNow}</small></button>
           : <div className="stat"><b>0</b><span>{t.statDue}</span></div>}
         <div className="stat"><b>{counts.mastered}</b><span>{t.statMastered}</span></div>
         <div className="stat"><b>{subjects.length}</b><span>{t.statSubjects}</span></div>
@@ -247,7 +247,7 @@ export default function KnowledgeMap({ session, onOpen, onReview, onStudy }) {
                 <small>{shownTopic.links.length ? t.linked + ': ' + shownTopic.links.join(', ') : t.noLinks}</small>
               </div>
             </div>
-            <button type="button" className="btn btn-ghost btn-sm" disabled={openingId !== null} onClick={() => open(shownTopic)}>{t.open} →</button>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={openingId !== null} onClick={() => open(shownTopic)}>{t.open}</button>
           </>
         ) : <p>{t.hint}</p>}
       </div>

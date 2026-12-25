@@ -1,6 +1,5 @@
 /* Building blocks of a study module: explanation, quiz cards, Feynman challenge. */
 import { useState, useEffect, useRef } from 'react';
-import { AC } from '../theme';
 import { MathText } from './math';
 import { safeParseJSON } from './io';
 import { postClaude, textOf, apiError } from '../lib/api';
@@ -28,12 +27,11 @@ export function RichExplanation({ blocks, lang }) {
   return (
     <div className="stack">
       {blocks.map((b, bi) => {
-        const c = AC[bi % AC.length];
         if (b.type === 'analogy') {
           if (!hasText(b.text)) return null;
           return (
-            <div key={bi} className="xb xb-analogy" style={{ '--c': c }}>
-              <div className="xb-label"><span aria-hidden="true">💡</span>{analogyLabel(b.label)}</div>
+            <div key={bi} className="xb xb-analogy">
+              <div className="xb-label">{analogyLabel(b.label)}</div>
               <p><MathText>{b.text}</MathText></p>
             </div>
           );
@@ -42,27 +40,13 @@ export function RichExplanation({ blocks, lang }) {
           const items = (b.items || []).filter(hasText);
           if (!items.length) return null;
           return (
-            <div key={bi} className="xb" style={{ '--c': c }}>
-              {b.title && <p className="xb-title"><MathText>{stepsTitle(b.title)}</MathText></p>}
-              {b.context && <div className="xb-context"><MathText>{b.context}</MathText></div>}
-              <ol className="steps">
-                {items.map((item, ii) => (
-                  <li key={ii}>
-                    <span className="step-n" style={{ '--c': AC[ii % AC.length] }}>{ii + 1}</span>
-                    <p><MathText>{item}</MathText></p>
-                  </li>
-                ))}
-              </ol>
-            </div>
+            <StepsBoard key={bi} title={stepsTitle(b.title)} context={b.context} items={items} isEs={isEs} />
           );
         }
         if (b.type === 'keypoint') {
           if (!hasText(b.text)) return null;
           return (
-            <div key={bi} className="xb xb-key">
-              <span aria-hidden="true">⚡</span>
-              <div><MathText>{b.text}</MathText></div>
-            </div>
+            <div key={bi} className="xb xb-key board"><MathText>{b.text}</MathText></div>
           );
         }
         if (b.type === 'table') {
@@ -87,6 +71,33 @@ export function RichExplanation({ blocks, lang }) {
   );
 }
 
+/* A worked example on the board, one step at a time: you can try the next one before seeing it. */
+function StepsBoard({ title, context, items, isEs }) {
+  const [shown, setShown] = useState(1);
+  const left = items.length - shown;
+  return (
+    <div className="xb board">
+      {title && <h3 className="xb-title"><MathText>{title}</MathText></h3>}
+      {context && <div className="xb-context"><MathText>{context}</MathText></div>}
+      <ol className="steps" aria-live="polite">
+        {items.slice(0, shown).map((item, i) => (
+          <li key={i}>
+            <span className="step-n" aria-hidden="true">{i + 1}</span>
+            <p><MathText>{item.replace(/^(paso|step)\s*\d+\s*[:.]\s*/i, '')}</MathText></p>
+          </li>
+        ))}
+      </ol>
+      {left > 0 && (
+        <div className="steps-foot">
+          <button type="button" className="btn btn-primary" onClick={() => setShown(shown + 1)}>{isEs ? 'Siguiente paso' : 'Next step'}</button>
+          {left > 1 && <button type="button" className="link-btn" onClick={() => setShown(items.length)}>{isEs ? 'Ver todo' : 'Show all'}</button>}
+          <span className="muted">{isEs ? (left === 1 ? 'Falta 1' : 'Faltan ' + left) : left + ' to go'}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ═══════════ YouTube searches ═══════════ */
 export function YouTubeRecs({ searches, t, lang }) {
   if (!searches || !searches.length) return null;
@@ -101,7 +112,7 @@ export function YouTubeRecs({ searches, t, lang }) {
               href={'https://www.youtube.com/results?search_query=' + encodeURIComponent(q) + '&sp=EgIQAQ%3D%3D'}>
               <span className="yt-play"><IconPlay /></span>
               <span>{s}</span>
-              <small>{t.ytLang} →</small>
+              <small>{t.ytLang}</small>
             </a>
           );
         })}
@@ -174,15 +185,15 @@ export function SolveCard({ q, index, t }) {
   return (
     <div className="q q-solve">
       <div className="q-meta">
-        <span className="q-num">🔥 {index + 1}</span>
+        <span className="q-num">{index + 1}</span>
         <span className="tag tag-red">{t.solveInstruction}</span>
       </div>
       <p className="q-text"><MathText>{q.problem}</MathText></p>
-      {q.hint && <div className="q-hint"><span aria-hidden="true">💡</span><span><MathText>{q.hint}</MathText></span></div>}
+      {q.hint && <p className="q-hint"><b>{t.hint}: </b><MathText>{q.hint}</MathText></p>}
       <button type="button" className={'btn btn-sm ' + (show ? 'btn-ok' : 'btn-primary')} aria-expanded={show} onClick={() => setShow(!show)}>
         {show ? t.hideSolution : t.revealSolution}
       </button>
-      {show && <div className="solution"><MathText>{q.solution}</MathText></div>}
+      {show && <div className="solution board"><MathText>{q.solution}</MathText></div>}
     </div>
   );
 }
@@ -256,7 +267,7 @@ export function FeynmanPrompt({ topic, keyConcepts, lang, t, onDone }) {
   if (result) {
     const tone = result.score >= 80 ? ' is-good' : result.score >= 50 ? '' : ' is-bad';
     return (
-      <div className="feyn">
+      <div className="feyn board">
         <div className="feyn-head">
           <h3>{t.feynmanResultTitle}</h3>
           <span className={'score-pill' + tone}>{result.score}/100</span>
@@ -274,7 +285,7 @@ export function FeynmanPrompt({ topic, keyConcepts, lang, t, onDone }) {
             <ul>{result.missed.map((x, i) => <li key={i}>{x}</li>)}</ul>
           </div>
         )}
-        {result.tip && <div className="alert alert-accent" style={{ marginTop: 14 }}><span aria-hidden="true">💡</span><span>{result.tip}</span></div>}
+        {result.tip && <div className="alert alert-accent" style={{ marginTop: 14 }}><span>{result.tip}</span></div>}
         <div className="feyn-btns">
           <button type="button" className="btn btn-ghost" onClick={() => { setAnswer(''); setResult(null); }}>{t.feynmanTryAgain}</button>
           <button type="button" className="btn btn-sub" onClick={onDone}>{t.feynmanContinue}</button>
@@ -284,7 +295,7 @@ export function FeynmanPrompt({ topic, keyConcepts, lang, t, onDone }) {
   }
 
   return (
-    <div className="feyn">
+    <div className="feyn board">
       <div className="feyn-head"><h3>{t.feynmanTitle}</h3></div>
       <p>{t.feynmanSub.replace('{topic}', topic)}</p>
       <textarea className="textarea" rows={4} maxLength={5000} value={answer} placeholder={t.feynmanPlaceholder}

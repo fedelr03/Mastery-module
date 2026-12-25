@@ -12,6 +12,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/besley": "^6.0.0",
+    "@fontsource-variable/hanken-grotesk": "^6.0.0",
+    "@fontsource-variable/jetbrains-mono": "^6.0.0",
+    "@fontsource/caveat-brush": "^6.0.0",
     "@supabase/supabase-js": "^2.121.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",

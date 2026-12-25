@@ -14,7 +14,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { supabase } from "../supabase";
 import { addCard } from "../srs";
-import { AC, subjectName } from "../theme";
+import { SUBJECT_IDS, subjectName } from "../theme";
 import { getAccessToken, readJson, friendlyError } from "../lib/api";
 import { T } from "./strings";
 import { ML, ML_STATS, ML_ECON, ML_FINANCE } from "./loadingMessages";
@@ -24,14 +24,14 @@ import { sanitizeAllMC, shuffleMC } from "./quizUtils";
 import { playDing, extractPdfText, safeParseJSON, MAX_FILE_MB, MAX_FILE_CHARS } from "./io";
 import { RichExplanation, YouTubeRecs, QuizCard, TFCard, SolveCard, FeynmanPrompt, RelatedTopics } from "./parts";
 import InlineDeck from "./Deck";
-import { IconSearch, IconUpload, IconArrowRight, IconArrowLeft, IconClose } from "../components/icons";
+import { Doodle } from "../components/chalk";
+import { IconDice, IconUpload, IconArrowRight, IconArrowLeft, IconClose } from "../components/icons";
 
 /* Copy added with the redesign (the rest is in strings.js). */
 const X={
-  es:{homeTitle:"\u00BFQu\u00E9 quer\u00E9s entender hoy?",topicLabel:"Tema",interestLabel:"Algo que te guste (opcional)",attach:"Subir un archivo (PDF o texto)",randomInterest:"Elegir un inter\u00E9s al azar",clear:"Borrar",depthLabel:"Profundidad",suggestLabel:"Ideas para arrancar",recentLabel:"Segu\u00ED donde dejaste",newTopic:"Nuevo tema",identifying:"Identificando el tema",sectionsLabel:"Secciones",toggleType:"Tocar para cambiar entre concepto y ejercicio",example:"Ejemplo",toQuiz:"Ir al quiz",toExam:"Ir al examen"},
-  en:{homeTitle:"What do you want to understand today?",topicLabel:"Topic",interestLabel:"Something you like (optional)",attach:"Upload a file (PDF or text)",randomInterest:"Pick a random interest",clear:"Clear",depthLabel:"Depth",suggestLabel:"Ideas to get started",recentLabel:"Pick up where you left off",newTopic:"New topic",identifying:"Identifying the topic",sectionsLabel:"Sections",toggleType:"Tap to switch between concept and exercise",example:"Example",toQuiz:"Go to the quiz",toExam:"Go to the exam"},
+  es:{examplesOf:"Con ejemplos de",optional:"opcional",interestPH:"f\u00FAtbol, cocina\u2026",removeFile:"Sacar el archivo",withInterest:"Con ejemplos de {i}",dueOne:"1 tema para repasar hoy",dueMany:"{n} temas para repasar hoy",dueSub:"Est\u00E1n por olvidarse. Una pregunta por tema.",startReview:"Empezar repaso",homeTitle:"\u00BFQu\u00E9 quer\u00E9s entender hoy?",topicLabel:"Tema",interestLabel:"Algo que te guste (opcional)",attach:"Subir un archivo (PDF o texto)",randomInterest:"Elegir un inter\u00E9s al azar",clear:"Borrar",depthLabel:"Profundidad",suggestLabel:"Ideas para arrancar",recentLabel:"Tu \u00EDndice",newTopic:"Nuevo tema",identifying:"Identificando el tema",sectionsLabel:"Secciones",toggleType:"Tocar para cambiar entre concepto y ejercicio",example:"Ejemplo",toQuiz:"Ir al quiz",toExam:"Ir al examen"},
+  en:{examplesOf:"With examples from",optional:"optional",interestPH:"football, cooking\u2026",removeFile:"Remove file",withInterest:"With examples from {i}",dueOne:"1 topic to review today",dueMany:"{n} topics to review today",dueSub:"They are about to slip. One question per topic.",startReview:"Start review",homeTitle:"What do you want to understand today?",topicLabel:"Topic",interestLabel:"Something you like (optional)",attach:"Upload a file (PDF or text)",randomInterest:"Pick a random interest",clear:"Clear",depthLabel:"Depth",suggestLabel:"Ideas to get started",recentLabel:"Your index",newTopic:"New topic",identifying:"Identifying the topic",sectionsLabel:"Sections",toggleType:"Tap to switch between concept and exercise",example:"Example",toQuiz:"Go to the quiz",toExam:"Go to the exam"},
 };
-const APP_ICONS=["\uD83C\uDFED","\uD83D\uDCBB","\uD83C\uDFE5","\uD83D\uDE80","\uD83C\uDFAE","\uD83C\uDF0D"];
 
 const stored=(k,d)=>{try{return localStorage.getItem(k)??d;}catch{return d;}};
 const store=(k,v)=>{try{localStorage.setItem(k,v);}catch{/* private mode */}};
@@ -46,7 +46,7 @@ function timeAgo(iso,lang){
   return es?"hace "+months+(months===1?" mes":" meses"):months+(months===1?" month ago":" months ago");
 }
 
-export default function MasteryModule({session, level, lang, dark, pendingLoad, onLoadDone, onCardAdded}){
+export default function MasteryModule({session, level, lang, dark, pendingLoad, onLoadDone, onCardAdded, dueCount=0, onReview}){
   const t=T[lang]||T.en;
   const[topic,setTopic]=useState("");const[file,setFile]=useState(null);const[fileContent,setFileContent]=useState("");
   const[phase,setPhase]=useState("idle");const[loadingPhase,setLoadingPhase]=useState(0);const[loadingMsg,setLoadingMsg]=useState("");const[loadProg,setLoadProg]=useState(0);
@@ -403,82 +403,100 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
   const feynman=<FeynmanPrompt topic={topic||content?.title||""} keyConcepts={content?.keyConcepts} lang={lang} t={t} onDone={()=>setFeynmanDone(true)}/>;
   const inDeck=cardStatus==="added"||cardStatus==="exists";
 
+  const pickTopic=(c)=>{setTopic(c);setValidationError(false);};
+  /* While you type, the board on the cover already draws the subject it recognizes. */
+  const typedMod=topic.trim().length>3?detectModLocal(topic)||"general":"general";
+  /* The index: recent topics grouped by subject. */
+  const subjectOf=(r)=>SUBJECT_IDS.includes(r.module)?r.module:"general";
+  const chapters=SUBJECT_IDS.map(id=>({id,rows:recent.filter(r=>subjectOf(r)===id)})).filter(c=>c.rows.length>0);
+
   return <div className="mm" data-subject={mod}>
     <input ref={fileRef} type="file" accept=".pdf,.txt,.md,.csv,.tex,text/*,application/pdf" hidden onChange={handleFile}/>
 
     {/* ═══════════ HOME ═══════════ */}
-    {phase==="idle"&&<>
-      <div className="mm-glow" aria-hidden="true"/>
-      <section className="mm-home">
-        <header className="mm-hero">
-          <span className="tag tag-sub" key={mod}>{mc.icon} {lang==="es"?mc.badgeEs:mc.badgeEn}</span>
+    {phase==="idle"&&<section className="mm-home">
+      <div className="cover">
+        <div className="cover-in">
           <h1>{x.homeTitle}</h1>
-          <p>{t.subtitle}</p>
-        </header>
+          <p className="lead">{t.subtitle}</p>
+          {error&&<div className="alert alert-error" role="alert">{error}</div>}
 
-        {error&&<div className="alert alert-error" role="alert" style={{marginBottom:14}}>{error}</div>}
+          <form className="ask" onSubmit={e=>{e.preventDefault();if(canGo)go();}}>
+            <div className={"ask-row ask-topic"+(validationError?" is-error":"")}>
+              <input type="text" value={topic} placeholder={t.placeholder} aria-label={x.topicLabel} maxLength={2000} autoComplete="off" enterKeyHint="go"
+                onChange={e=>{setTopic(e.target.value);setValidationError(false);}}/>
+              <button type="button" className="icon-btn" title={x.attach} aria-label={x.attach} onClick={()=>fileRef.current?.click()}><IconUpload size={22}/></button>
+              <button type="submit" className="btn ask-go" disabled={!canGo}>{t.learn}</button>
+            </div>
+            <div className="ask-notes">
+              {validationError&&<div className="alert alert-error" role="alert">{t.invalidInput}</div>}
+              {fileError&&<div className="alert alert-error" role="alert">{fileError}</div>}
+              {file&&<div className="file-pill"><IconUpload size={16}/><span>{file.name}</span><button type="button" aria-label={x.removeFile} onClick={()=>{setFile(null);setFileContent("");setFileError("");if(fileRef.current)fileRef.current.value="";}}>{t.remove}</button></div>}
+            </div>
 
-        <form className="ask card" onSubmit={e=>{e.preventDefault();if(canGo)go();}}>
-          <div className={"ask-row ask-topic"+(validationError?" is-error":"")}>
-            <IconSearch/>
-            <input type="text" value={topic} placeholder={t.placeholder} aria-label={x.topicLabel} maxLength={2000} autoComplete="off" enterKeyHint="go"
-              onChange={e=>{setTopic(e.target.value);setValidationError(false);}}/>
-            <button type="button" className={"icon-btn"+(file?" is-on":"")} title={x.attach} aria-label={x.attach} onClick={()=>fileRef.current?.click()}><IconUpload/></button>
-          </div>
-          <div className="ask-notes">
-            {validationError&&<div className="alert alert-error" role="alert">{t.invalidInput}</div>}
-            {fileError&&<div className="alert alert-error" role="alert">{fileError}</div>}
-            {file&&<div className="file-pill"><IconUpload size={16}/><span>{file.name}</span><button type="button" onClick={()=>{setFile(null);setFileContent("");setFileError("");if(fileRef.current)fileRef.current.value="";}}>{t.remove}</button></div>}
-          </div>
+            <div className="ask-opts">
+              <div className="ask-interest">
+                <label htmlFor="mm-interest">{x.examplesOf} <small>({x.optional})</small></label>
+                <div className="ask-interest-row">
+                  <input id="mm-interest" type="text" value={interest} placeholder={x.interestPH} maxLength={80} autoComplete="off"
+                    onChange={e=>{setInterest(e.target.value);setInterestError(isBlockedInterest(e.target.value));}}/>
+                  {interest&&<button type="button" className="icon-btn" title={x.clear} aria-label={x.clear} onClick={()=>{setInterest("");setInterestError(false);}}><IconClose/></button>}
+                  <button type="button" className="icon-btn" title={x.randomInterest} aria-label={x.randomInterest}
+                    onClick={()=>{setInterest(RANDOM_INTERESTS[Math.floor(Math.random()*RANDOM_INTERESTS.length)]);setInterestError(false);}}><IconDice/></button>
+                </div>
+              </div>
+              <div className="modes" role="radiogroup" aria-label={x.depthLabel}>
+                {modes.map(([id,name,desc])=><button key={id} type="button" role="radio" aria-checked={mode===id} className="mode" onClick={()=>setMode(id)}>
+                  <span className="mode-name">{name}</span>
+                  <span className="mode-desc">{desc}</span>
+                </button>)}
+              </div>
+            </div>
+            {interestError&&<div className="alert alert-error" role="alert">{INTEREST_WARN[lang]||INTEREST_WARN.en}</div>}
+          </form>
 
-          <div className={"ask-row ask-interest"+(interest?" has-value":"")+(interestError?" is-error":"")}>
-            <span className="ask-emoji" aria-hidden="true">🎯</span>
-            <input type="text" value={interest} placeholder={t.interestPlaceholder.replace(/^\S+\s/,"")} aria-label={x.interestLabel} maxLength={80} autoComplete="off"
-              onChange={e=>{setInterest(e.target.value);setInterestError(isBlockedInterest(e.target.value));}}/>
-            <button type="button" className="icon-btn" title={x.randomInterest} aria-label={x.randomInterest}
-              onClick={()=>{setInterest(RANDOM_INTERESTS[Math.floor(Math.random()*RANDOM_INTERESTS.length)]);setInterestError(false);}}><span aria-hidden="true">🎲</span></button>
-            {interest&&<button type="button" className="icon-btn" title={x.clear} aria-label={x.clear} onClick={()=>{setInterest("");setInterestError(false);}}><IconClose/></button>}
-          </div>
-          {interestError
-            ?<div className="alert alert-error" role="alert" style={{marginTop:8}}>{INTEREST_WARN[lang]||INTEREST_WARN.en}</div>
-            :<p className="ask-hint">{t.interestHint}</p>}
-
-          <div className="ask-sep"/>
-          <div className="modes" role="radiogroup" aria-label={x.depthLabel}>
-            {modes.map(([id,name,desc])=><button key={id} type="button" role="radio" aria-checked={mode===id} className="mode" onClick={()=>setMode(id)}>
-              <span className="mode-name">{name}</span>
-              <span className="mode-desc">{desc}</span>
-            </button>)}
-          </div>
-          <button type="submit" className="btn btn-sub btn-lg btn-block ask-go" disabled={!canGo}>{t.learn}<IconArrowRight/></button>
-        </form>
-
-        <div className="suggest">
-          <p className="eyebrow">{x.suggestLabel}</p>
-          <div className="chips">{chips.map(c=><button key={c} type="button" className="chip" onClick={()=>{setTopic(c);setValidationError(false);}}>{c}</button>)}</div>
+          {chapters.length>0&&<div className="suggest">
+            <p>{x.suggestLabel}</p>
+            <div className="chips">{chips.slice(0,6).map(c=><button key={c} type="button" className="idea" onClick={()=>pickTopic(c)}>{c}</button>)}</div>
+          </div>}
         </div>
+        <div className="cover-gap"/>
+        <div className="board cover-board"><Doodle subject={typedMod}/></div>
+      </div>
 
-        {recent.length>0&&<div className="recent">
-          <div className="recent-head"><p className="eyebrow">{x.recentLabel}</p></div>
-          <div className="recent-list">
-            {recent.map(r=><button key={r.id} type="button" className="recent-item" data-subject={r.module||"general"} disabled={openingId!==null} onClick={()=>openSaved(r)}>
-              {openingId===r.id?<span className="spinner"/>:<span className="dot"/>}
-              <span><b>{r.topic}</b><small>{subjectName(r.module,lang)} · {timeAgo(r.created_at,lang)}</small></span>
-            </button>)}
-          </div>
+      <aside className="index">
+        {dueCount>0&&<div className="due">
+          <h2>{(dueCount===1?x.dueOne:x.dueMany).replace("{n}",dueCount)}</h2>
+          <p>{x.dueSub}</p>
+          <button type="button" className="btn btn-primary btn-lg" onClick={onReview}>{x.startReview}</button>
         </div>}
-      </section>
-    </>}
+        {chapters.length>0?<>
+          <h2>{x.recentLabel}</h2>
+          {chapters.map(c=><section key={c.id} className="chap" data-subject={c.id}>
+            <h3>{subjectName(c.id,lang)}</h3>
+            <ul>{c.rows.map(r=><li key={r.id}><button type="button" className="recent-item" disabled={openingId!==null} onClick={()=>openSaved(r)}>
+              <b>{r.topic}</b><i aria-hidden="true"/>{openingId===r.id?<span className="spinner"/>:<small>{timeAgo(r.created_at,lang)}</small>}
+            </button></li>)}</ul>
+          </section>)}
+        </>:<>
+          <h2>{x.suggestLabel}</h2>
+          {["math","stats","econ","finance"].map(id=><section key={id} className="chap" data-subject={id}>
+            <h3>{subjectName(id,lang)}</h3>
+            <ul>{CHIPS[id][lang].slice(0,3).map(c=><li key={c}><button type="button" className="recent-item" onClick={()=>pickTopic(c)}><b>{c}</b></button></li>)}</ul>
+          </section>)}
+        </>}
+      </aside>
+    </section>}
 
     {/* ═══════════ LOADING ═══════════ */}
-    {phase==="loading"&&<section className="mm-loading" role="status" aria-live="polite">
-      <div className="load-ring"><span className="spinner spinner-lg"/>{classifierReady&&<b aria-hidden="true">{mc.icon}</b>}</div>
+    {phase==="loading"&&<section className="mm-loading board" role="status" aria-live="polite">
+      <Doodle subject={classifierReady?mod:"general"} loop/>
       <h1 className="load-topic">{topic||file?.name||""}</h1>
       <p className="load-status">
         {!classifierReady?x.identifying:loadProg>=88?t.almostThere:t.thinking}
         {(!classifierReady||loadProg<88)&&<span className="dots" aria-hidden="true"><i/><i/><i/></span>}
       </p>
-      <p className="load-msg" key={loadingMsg} style={{fontStyle:loadingMsg.startsWith("“")?"italic":"normal"}}>{classifierReady?loadingMsg:""}</p>
+      <p className="load-msg" key={loadingMsg}>{classifierReady?loadingMsg:""}</p>
       <div className="load-bar">
         <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(loadProg)}><i style={{width:loadProg+"%"}}/></div>
         <small>{Math.round(loadProg)}%</small>
@@ -486,22 +504,21 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
     </section>}
 
     {/* ═══════════ RESULTS ═══════════ */}
-    {showResults&&<section className="mm-results">
+    {showResults&&<><header className="res-cover"><div className="res-in">
       <div className="res-top">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={reset}><IconArrowLeft size={16}/>{x.newTopic}</button>
-        <button type="button" className={"btn btn-sm "+(inDeck?"btn-ok":"btn-soft")} disabled={cardStatus==="adding"||inDeck} onClick={handleAddToReview}>
+        <button type="button" className="btn btn-sm" onClick={reset}><IconArrowLeft size={16}/>{x.newTopic}</button>
+        <button type="button" className="btn btn-sm" disabled={cardStatus==="adding"||inDeck} onClick={handleAddToReview}>
           {cardStatus==="adding"?"…":cardStatus==="added"?t.addedToReview:cardStatus==="exists"?t.alreadyInReview:t.addToReview}
         </button>
       </div>
-      <header className="res-head">
-        <div className="res-tags">
-          <span className="tag tag-sub">{mc.icon} {subjectName(mod,lang)}</span>
-          <button type="button" className={"tag"+(topicType==="problem"?" tag-purple":"")} title={x.toggleType} onClick={()=>setTopicType(p=>p==="concept"?"problem":"concept")}>{topicType==="problem"?t.topicTypeProblemLabel:t.topicTypeConceptLabel}</button>
-          {interest&&!interestError&&<span className="tag tag-purple">🎯 {interest}</span>}
-        </div>
-        <h1>{content.title}</h1>
-      </header>
-
+      <div className="res-tags">
+        <span>{subjectName(mod,lang)}</span>
+        <button type="button" title={x.toggleType} onClick={()=>setTopicType(p=>p==="concept"?"problem":"concept")}>{topicType==="problem"?t.topicTypeProblemLabel:t.topicTypeConceptLabel}</button>
+        {interest&&!interestError&&<span>{x.withInterest.replace("{i}",interest)}</span>}
+      </div>
+      <h1>{content.title}</h1>
+    </div></header>
+    <section className="mm-results">
       <div className="sectabs-wrap">
         <div className="sectabs" role="tablist" aria-label={x.sectionsLabel}>
           {sections.map(s=><button key={s.id} type="button" role="tab" aria-selected={activeSection===s.id} className="sectab" onClick={()=>goSection(s.id)}>{s.label}{s.done&&<span className="tick" aria-hidden="true">✓</span>}</button>)}
@@ -518,14 +535,14 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
           {simplifyError&&<div className="alert alert-error" role="alert" style={{marginTop:10}}>{lang==="es"?"No se pudo generar una explicaci\u00F3n m\u00E1s simple. Prob\u00E1 de nuevo.":"Couldn\u2019t generate a simpler explanation. Try again."}</div>}
         </div>}
         {simplifiedBlocks&&<div className="simpler">
-          <span className="tag tag-green">💡 {t.simplerExplain}</span>
+          <h3>{t.simplerExplain}</h3>
           <RichExplanation blocks={simplifiedBlocks} lang={lang}/>
         </div>}
 
         {(content.keyConcepts||[]).length>0&&<>
           <h3 className="sub">{t.keyConcepts}</h3>
-          <div className="stack">
-            {content.keyConcepts.map((c,i)=><div key={i} className="kc" style={{"--c":AC[i%AC.length]}}>
+          <div className="stack kcs">
+            {content.keyConcepts.map((c,i)=><div key={i} className="kc">
               <h4><MathText>{c.title}</MathText></h4>
               <p><MathText>{c.description}</MathText></p>
               {c.formula&&<div className="formula"><MathText>{c.formula}</MathText></div>}
@@ -538,7 +555,7 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
           <p className="sub-note">{t.realWorldSub}</p>
           <div className="appc">
             {content.applications.map((app,i)=><div key={i} className="app-card">
-              <h4><span aria-hidden="true">{APP_ICONS[i%APP_ICONS.length]}</span>{app.title}</h4>
+              <h4>{app.title}</h4>
               <p><MathText>{app.description}</MathText></p>
               {app.example&&<div className="app-ex"><b>{x.example}</b><p><MathText>{app.example}</MathText></p></div>}
             </div>)}
@@ -578,7 +595,7 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
             ?<button type="button" className="btn btn-sub" disabled={!quizAllAnswered} onClick={()=>setQuizSubmitted(true)}>{t.submit}{!quizAllAnswered&&<span style={{opacity:0.8,fontWeight:500}}> · {Object.keys(quizAnswers).length}/{quizTotal}</span>}</button>
             :<>
               <button type="button" className="btn btn-ghost" onClick={()=>{setQuizAnswers({});setQuizSubmitted(false);}}>{t.retry}</button>
-              <button type="button" className="btn btn-soft" onClick={()=>goSection("exam")}>{x.toExam}<IconArrowRight/></button>
+              <button type="button" className="btn btn-sub" onClick={()=>goSection("exam")}>{x.toExam}<IconArrowRight/></button>
             </>}
         </div>
         {quizSubmitted&&showFeynman&&feynman}
@@ -609,7 +626,7 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
           <div className="stack">
             {content.examChallenge.map((q,i)=>q.type==="solve"
               ?<SolveCard key={"s"+i} q={q} index={i} t={t}/>
-              :<QuizCard key={"c"+i} q={q} index={i} selected={challengeAnswers[i]} onSelect={v=>setChallengeAnswers(p=>({...p,[i]:v}))} submitted={challengeSubmitted} t={t} prefix={"🔥 "}/>)}
+              :<QuizCard key={"c"+i} q={q} index={i} selected={challengeAnswers[i]} onSelect={v=>setChallengeAnswers(p=>({...p,[i]:v}))} submitted={challengeSubmitted} t={t} prefix={t.question}/>)}
           </div>
           {challengeMC.length>0&&<div className="sec-actions">
             {!challengeSubmitted
@@ -624,7 +641,7 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
         <div className="sec-head"><div><h2>{t.tips_title}</h2><p>{t.tips_sub}</p></div></div>
         <div className="stack">
           {(content.tips||[]).map((tip,i)=><div key={i} className="tip">
-            <span className="step-n" style={{"--c":AC[i%3]}}>{i+1}</span>
+            <span className="step-n" aria-hidden="true">{i+1}</span>
             <div><h4>{tip.title}</h4><p><MathText>{tip.content}</MathText></p></div>
           </div>)}
         </div>
@@ -638,8 +655,8 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
       {(mode==="lite"||feynmanDone||(!quizSubmitted&&!examSubmitted))&&<div className="res-end">
         <button type="button" className="btn btn-sub btn-lg" onClick={reset}>{t.learnAgain}</button>
       </div>}
-    </section>}
+    </section></>}
 
-    <footer className="mm-foot">{t.footer}</footer>
+    {phase==="complete"&&<footer className="mm-foot">{t.footer}</footer>}
   </div>;
 }
