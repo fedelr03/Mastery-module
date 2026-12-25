@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { supabase } from './supabase';
+import { loadSupabase } from './lib/supabaseLazy';
 import { usePrefs } from './lib/prefs';
 import { wipe } from './lib/transition';
 import { Doodle, TangentBoard } from './components/chalk';
@@ -549,17 +549,17 @@ function AuthForm({ t, confirmedEmail, linkError, mode, setMode, forgot, setForg
     setLoading(true); setError(''); setSuccess('');
     try {
       if (isForgot) {
-        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin });
+        const { error } = await (await loadSupabase()).auth.resetPasswordForEmail(email, { redirectTo: window.location.origin });
         if (error) throw error;
         setSuccess(t.resetSent);
       } else if (isLogin) {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        const { error } = await (await loadSupabase()).auth.signInWithPassword({ email, password });
         if (error) throw error;
         localStorage.setItem('mm_returning', '1');
         localStorage.setItem('mm_last_email', email);
       } else {
         if (password !== confirmPW) { setError(t.pwMismatch); setLoading(false); return; }
-        const { data, error } = await supabase.auth.signUp({ email, password });
+        const { data, error } = await (await loadSupabase()).auth.signUp({ email, password });
         if (error) throw error;
         if (data?.user?.identities?.length === 0) {
           setError(t.emailExists);
