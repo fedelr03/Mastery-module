@@ -38,7 +38,7 @@ export default function ResetPasswordScreen({ onDone }) {
     <div className="center-screen app">
       <div className="auth-card">
         <div className="auth-head">
-          <span className="tag tag-accent">&#x2211; MASTERY MODULE</span>
+          <span className="brand-mark" style={{ margin: '0 auto' }} aria-hidden="true">&#x2211;</span>
           <h1>{t.title}</h1>
           <p>{t.sub}</p>
         </div>

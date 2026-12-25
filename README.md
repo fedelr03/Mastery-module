@@ -9,13 +9,14 @@ Producción: <https://mastery-module.vercel.app>
 
 | Parte | Dónde |
 |---|---|
-| Frontend (React + Vite) | `src/` — `App.jsx` (sesión y ruteo), `LandingPage.jsx`, `module/` (estudio), `views/` (repaso, mapa, perfil, admin) |
+| Frontend (React + Vite) | `src/` — `App.jsx` (sesión y ruteo), `LandingPage.jsx` y `landing/` (páginas públicas y demos), `module/` (estudio), `views/` (repaso, mapa, perfil, admin) |
 | Repetición espaciada | `src/srs.js` |
 | IA (Vercel Function) | `api/claude.js` — verifica la sesión, aplica límites, llama a Claude y registra el costo en `usage_logs` |
 | Modelos y precios | `api/_lib/models.js` |
 | Gestión de usuarios (admin) | `api/admin-users.js` — confirmación de email, reenviar, bloquear, eliminar, totales de uso |
 | Base de datos y login | Supabase (`profiles`, `study_history`, `review_cards`, `usage_logs`) |
 | Capturas de la landing | `scripts/shots/` (ver el encabezado de `capture.py`) |
+| Diseño ("el libro y el pizarrón") | `src/styles/app.css` (colores y componentes), `src/styles/landing.css`, `src/components/chalk.jsx` (tiza) |
 
 ## Límites de uso
 

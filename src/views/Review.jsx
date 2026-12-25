@@ -295,7 +295,7 @@ export default function ReviewMode({ session, onDone, onProgress }) {
         <button type="button" className="btn btn-quiet btn-sm" onClick={onDone}>{t.exit}</button>
       </div>
 
-      <div className={'card rv-card' + (submitting ? ' is-busy' : '')}>
+      <div className={'rv-card board' + (submitting ? ' is-busy' : '')}>
         <div className="rv-card-head">
           <div className="res-tags">
             <span className="tag tag-sub">{subjectName(card.module || 'general', lang)}</span>

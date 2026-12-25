@@ -7,6 +7,7 @@ const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 
 export default defineConfig({
   root: here('.'),
+  publicDir: here('../../public'),
   plugins: [react()],
   resolve: { alias: [{ find: /^(\.\.?\/)+supabase$/, replacement: here('./mockSupabase.js') }] },
   server: { port: 5199, fs: { allow: [here('../..')] } },

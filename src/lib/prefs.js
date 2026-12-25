@@ -6,6 +6,7 @@
    usePrefs() and re-renders when a preference changes.
    ═══════════════════════════════════════════════════ */
 import { useSyncExternalStore } from 'react';
+import { wipe } from './transition';
 
 const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
@@ -33,7 +34,7 @@ function apply() {
   root.dataset.theme = state.dark ? 'dark' : 'light';
   root.lang = state.lang;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', state.dark ? '#15141c' : '#f7f5f0');
+  if (meta) meta.setAttribute('content', state.dark ? '#17382e' : '#ffffff');
 }
 apply();
 
@@ -51,7 +52,7 @@ export function setLang(lang) {
 
 export function setDark(dark) {
   write('mm_dark', String(!!dark));
-  set({ dark: !!dark });
+  wipe(() => set({ dark: !!dark }));
 }
 
 const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };

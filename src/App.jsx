@@ -14,8 +14,7 @@ const LandingPage = lazy(loadLanding);
 const MasteryModule = lazy(loadStudy);
 
 /* Speed: start downloading the first screen right away, while the session is being
-   checked, instead of after. A saved login means the study screen; otherwise the landing
-   page and its main image. If the guess is wrong the other screen loads as before. */
+   checked, instead of after. A saved login means the study screen; otherwise the landing page. If the guess is wrong the other screen loads as before. */
 try {
   const hasLogin = Object.keys(localStorage).some((k) => /^sb-.+-auth-token$/.test(k));
   if (hasLogin) {
@@ -23,12 +22,6 @@ try {
     fetch('/api/claude', { method: 'OPTIONS' }).catch(() => {}); // wakes the AI server so the first answer doesn't wait for it
   } else {
     loadLanding().catch(() => {});
-    const dark = document.documentElement.dataset.theme === 'dark';
-    const en = document.documentElement.lang === 'en';
-    const link = document.createElement('link');
-    link.rel = 'preload'; link.as = 'image'; link.fetchPriority = 'high';
-    link.href = `/screens/hero-${dark ? 'dark' : 'light'}${en ? '-en' : ''}.webp`;
-    document.head.appendChild(link);
   }
 } catch { /* storage blocked: screens load on demand */ }
 const ReviewMode = lazy(() => import('./views/Review'));
@@ -153,6 +146,11 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, loadAccount, loadDueCount]);
 
+  /* The landing has its own addresses (/materias, /entrar…); once inside, the app lives at "/". */
+  useEffect(() => {
+    if (userId && window.location.pathname !== '/') window.history.replaceState(null, '', '/');
+  }, [userId]);
+
   /* Cards become due while the tab is in the background: recount when the user comes back. */
   useEffect(() => {
     if (!userId) return;
@@ -218,7 +216,8 @@ export default function App() {
           {/* The study screen stays mounted so a module being generated isn't lost when you look at another tab. */}
           <div hidden={view !== 'study'}>
             <MasteryModule session={session} level={account.level || 'intermediate'} lang={lang} dark={dark}
-              pendingLoad={pendingLoad} onLoadDone={() => setPendingLoad(null)} onCardAdded={() => loadDueCount(userId)} />
+              pendingLoad={pendingLoad} onLoadDone={() => setPendingLoad(null)} onCardAdded={() => loadDueCount(userId)}
+              dueCount={dueCount} onReview={() => { setView('review'); window.scrollTo({ top: 0 }); }} />
           </div>
         </Suspense>
         </ErrorBoundary>

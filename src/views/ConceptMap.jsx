@@ -7,7 +7,7 @@
    - stack:   subjects one under the other along a trunk, for phones */
 import { useState, useRef, useLayoutEffect, useMemo } from 'react';
 
-const ICON = { math: '∑', stats: 'σ', econ: '⚖', finance: '$', general: '◎' };
+const ICON = { math: '∑', stats: 'σ', econ: '%', finance: '$', general: 'π' };
 const LEVELS = ['due', 'learning', 'reviewing', 'mastered'];
 
 const PILL_H = 38;
@@ -22,7 +22,7 @@ function textWidth(s, font) {
   measureCtx.font = font;
   return measureCtx.measureText(s).width;
 }
-const PILL_FONT = "600 14.5px 'DM Sans', system-ui, sans-serif";
+const PILL_FONT = "600 14.5px 'Hanken Grotesk Variable', system-ui, sans-serif";
 function fit(label, maxW) {
   if (textWidth(label, PILL_FONT) <= maxW) return label;
   let s = label;
@@ -181,11 +181,11 @@ export default function ConceptMap({ subjects, rootLabel, subjectLabel, countLab
   };
 
   return (
-    <div className="cm-wrap" ref={wrapRef}>
+    <div className="cm-wrap board" ref={wrapRef}>
       <svg className={'cm' + (active ? ' has-active' : '')} width={L.W} height={L.H} viewBox={`0 0 ${L.W} ${L.H}`}
         role="group" aria-label={ariaLabel}>
         {/* root → subjects */}
-        <g className="cm-trunks" aria-hidden="true">
+        <g className="cm-trunks chalk" aria-hidden="true">
           {L.subs.map((s) => (
             <path key={s.id} data-subject={s.id} className="cm-trunk"
               d={L.mode === 'columns'
@@ -198,7 +198,7 @@ export default function ConceptMap({ subjects, rootLabel, subjectLabel, countLab
         </g>
 
         {/* subject → topics (a spine with rounded elbows) */}
-        <g className="cm-branches" aria-hidden="true">
+        <g className="cm-branches chalk" aria-hidden="true">
           {L.subs.map((s) => {
             const r = 12;
             const spine = L.mode === 'columns'
@@ -228,7 +228,7 @@ export default function ConceptMap({ subjects, rootLabel, subjectLabel, countLab
         <g className="cm-root" aria-hidden="true"
           transform={L.mode === 'columns' ? `translate(${L.root.x} ${L.root.y})` : `translate(${L.root.x} ${L.root.y})`}>
           {(() => {
-            const w = textWidth(rootLabel, "700 15px 'DM Sans', system-ui, sans-serif") + 58;
+            const w = textWidth(rootLabel, "700 15px 'Hanken Grotesk Variable', system-ui, sans-serif") + 58;
             const x = L.mode === 'columns' ? -w / 2 : 0;
             return (
               <>

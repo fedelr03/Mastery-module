@@ -1,19 +1,14 @@
 import { useState, useRef, useEffect } from "react";
-import { TH } from "../theme";
+import { IconArrowLeft, IconArrowRight } from "../components/icons";
 import { MathText } from "./math";
 import { YouTubeRecs } from "./parts";
-
-/* ═══════════ Slide emojis ═══════════ */
-const SE={title:["\uD83C\uDFAF","\uD83E\uDDE0"],concept:["\uD83D\uDD11","\uD83D\uDC8E","\u26A1"],tip:["\uD83D\uDCA1","\uD83D\uDE80","\uD83C\uDF93"],end:["\uD83C\uDFC1","\uD83C\uDF89"]};
-function sEmoji(ty,i){const a=SE[ty]||SE.title;return a[i%a.length];}
 
 /* The slides are downloaded as a web page, so text written by the AI (or copied from an uploaded
    file) must go in as text. Unescaped, a "<script>" in it would run when the file is opened. */
 const esc=(v)=>String(v??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 
 /* ═══════════ Slide Deck with single download card ═══════════ */
-function InlineDeck({content,t,lang,mt:_mt}){
-  const mt=_mt||{accent:TH.accent,accentLight:TH.accentLight,accentBg:TH.accentBg,borderAccent:TH.borderAccent,ink:TH.accentText};
+function InlineDeck({content,t,lang,mt}){
   const slides=[{type:"title",title:content.title,sub:t.slideTitle,idx:0},...(content.keyConcepts||[]).map((c,i)=>({type:"concept",title:c.title,body:c.description,formula:c.formula,idx:i})),...(content.tips||[]).map((tp,i)=>({type:"tip",title:tp.title,body:tp.content,idx:i})),{type:"end",title:t.slideEnd,sub:t.slideEndSub,idx:0}];
   const[cur,setCur]=useState(0);
   const s=slides[cur];
@@ -99,29 +94,24 @@ function InlineDeck({content,t,lang,mt:_mt}){
   };
 
   const buildSlideHTML=()=>{
-    const ac=mt.accent||"#e8940a";const acL=mt.accentLight||"#f5a623";const acBg=mt.accentBg||"rgba(245,166,35,0.07)";const bdAc=mt.borderAccent||"rgba(232,148,10,0.25)";
+    const ac=mt.btnBg||"#ff8f1c";
     const bulletSplit=(text)=>{if(!text)return[];return text.split(/(?<=[.!?])\s+/).filter(s=>s.trim().length>5).slice(0,4).map(b=>b.trim().replace(/\.$/,""));};
     let html=`<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com"><title>${esc(content.title||"Slides")}</title>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Besley:wght@500;900&family=Caveat+Brush&family=Hanken+Grotesk:wght@400;700&display=swap" rel="stylesheet">
 <style>
 *{margin:0;box-sizing:border-box}
-body{font-family:'Bricolage Grotesque',system-ui,sans-serif;background:#f7f5f0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.slide{width:100vw;min-height:100vh;display:flex;flex-direction:column;position:relative;background:#ffffff;page-break-inside:avoid;page-break-after:always}
-.bar{position:absolute;top:0;left:0;right:0;height:7px;background:linear-gradient(90deg,${ac},${acL},#6366f1,#ec4899)}
-.bot{position:absolute;bottom:0;left:0;right:0;height:3px;background:linear-gradient(90deg,transparent,${ac}33,transparent)}
-.num{position:absolute;top:24px;right:36px;font-size:14px;color:#8a8a96;letter-spacing:2px;font-weight:700;font-family:'JetBrains Mono',monospace}
-.center{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:40px 10vw;text-align:center}
-.left{flex:1;display:flex;flex-direction:column;justify-content:center;padding:40px 8vw}
-.badge{font-size:14px;font-weight:800;padding:6px 16px;border-radius:7px;display:inline-block;letter-spacing:2px;text-transform:uppercase;margin-bottom:18px}
-.emoji{font-size:64px;margin-bottom:20px}
-.emoji-sm{font-size:32px}
-.grad-title{font-size:clamp(36px,6vw,64px);font-weight:800;line-height:1.1;margin-bottom:14px;background:linear-gradient(135deg,${ac},#6366f1);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
-.subtitle{color:#8a8a96;font-size:20px;letter-spacing:0.5px;margin-top:4px}
-.slide-title{font-size:clamp(28px,4.5vw,48px);font-weight:800;line-height:1.15;margin-bottom:24px}
-.bullet{display:flex;align-items:flex-start;gap:14px;margin-bottom:14px}
-.bullet-dot{font-size:22px;line-height:1.45;flex-shrink:0;font-weight:800}
-.bullet-text{font-size:22px;color:#5c5c6c;line-height:1.55;font-family:system-ui,sans-serif}
-.formula-box{font-family:'JetBrains Mono',monospace;background:linear-gradient(135deg,${acBg},rgba(99,102,241,0.04));border:2px solid ${bdAc};border-radius:14px;padding:18px 28px;font-size:24px;color:${ac};display:block;max-width:100%;line-height:1.8;margin-top:20px;white-space:pre-wrap;word-break:break-word;overflow:hidden}
+body{font-family:'Hanken Grotesk',system-ui,sans-serif;background:#fff;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.slide{width:100vw;min-height:100vh;display:flex;flex-direction:column;position:relative;background:#fff;page-break-inside:avoid;page-break-after:always}
+.slide.cover{background:${ac};color:${mt.btnText||"#111"}}
+.slide.board{background:#1d4a3c;color:#f4f3ea;border-bottom:18px solid #a86a35}
+.num{position:absolute;bottom:26px;right:40px;font-size:17px;opacity:.75}
+.left{flex:1;display:flex;flex-direction:column;justify-content:center;padding:56px 8vw}
+.title{font-family:'Besley',Georgia,serif;font-size:clamp(48px,9vw,120px);font-weight:900;line-height:1.02;letter-spacing:-.035em}
+.subtitle{font-size:26px;margin-top:24px}
+.slide-title{font-family:'Besley',Georgia,serif;font-size:clamp(34px,5vw,62px);font-weight:900;line-height:1.08;letter-spacing:-.025em;margin-bottom:28px}
+.board .slide-title{font-family:'Caveat Brush',cursive;font-weight:400;letter-spacing:0;font-size:clamp(42px,6vw,76px)}
+.line{font-size:25px;line-height:1.5;padding:12px 0;border-top:1px solid rgba(127,127,127,.45);max-width:42em}
+.formula-box{font-family:'Besley',Georgia,serif;font-size:32px;color:#ffb65f;line-height:1.7;margin-top:26px;white-space:pre-wrap;word-break:break-word}
 @media print{
   body{background:#fff}
   .slide{min-height:100vh;page-break-inside:avoid;page-break-after:always;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -130,27 +120,16 @@ body{font-family:'Bricolage Grotesque',system-ui,sans-serif;background:#f7f5f0;-
 </style></head><body>`;
 
     slides.forEach((sl,si)=>{
-      const pageNum=String(si+1).padStart(2,"0")+" / "+String(slides.length).padStart(2,"0");
-      html+=`<div class="slide"><div class="bar"></div><div class="bot"></div><span class="num">${pageNum}</span>`;
-      if(sl.type==="title"||sl.type==="end"){
-        html+=`<div class="center"><div class="emoji">${sEmoji(sl.type,0)}</div><h2 class="grad-title">${esc(sl.title)}</h2><p class="subtitle">${esc(sl.sub)}</p></div>`;
-      }else if(sl.type==="concept"){
-        const bullets=bulletSplit(sl.body);
-        html+=`<div class="left"><div style="display:flex;align-items:center;gap:12px;margin-bottom:18px"><span class="emoji-sm">${sEmoji("concept",sl.idx)}</span><span class="badge" style="background:${acBg};color:${ac}">${t.concept}</span></div>`;
-        html+=`<h3 class="slide-title" style="color:${ac}">${mathToHTML(sl.title)}</h3>`;
-        html+=`<div style="display:flex;flex-direction:column;gap:6px;${sl.formula?"margin-bottom:20px":""}">`;
-        bullets.forEach(b=>{html+=`<div class="bullet"><span class="bullet-dot" style="color:${ac}">\u2022</span><span class="bullet-text">${mathToHTML(b)}</span></div>`;});
-        html+=`</div>`;
+      const kind=sl.type==="concept"?"board":sl.type==="tip"?"":"cover";
+      html+=`<div class="slide ${kind}"><span class="num">${si+1} / ${slides.length}</span><div class="left">`;
+      if(kind==="cover"){
+        html+=`<h2 class="title">${esc(sl.title)}</h2><p class="subtitle">${esc(sl.sub)}</p>`;
+      }else{
+        html+=`<h3 class="slide-title">${sl.type==="concept"?mathToHTML(sl.title):esc(sl.title)}</h3>`;
+        bulletSplit(sl.body).forEach(b=>{html+=`<p class="line">${mathToHTML(b)}</p>`;});
         if(sl.formula)html+=`<div class="formula-box">${mathToHTML(sl.formula)}</div>`;
-        html+=`</div>`;
-      }else if(sl.type==="tip"){
-        const bullets=bulletSplit(sl.body);
-        html+=`<div class="left"><div style="display:flex;align-items:center;gap:12px;margin-bottom:18px"><span class="emoji-sm">${sEmoji("tip",sl.idx)}</span><span class="badge" style="background:rgba(99,102,241,0.08);color:#6366f1">${t.tipBadge}</span></div>`;
-        html+=`<h3 class="slide-title" style="color:#2a2a3a">${esc(sl.title)}</h3>`;
-        html+=`<div style="display:flex;flex-direction:column;gap:6px">`;
-        bullets.forEach(b=>{html+=`<div class="bullet"><span class="bullet-dot" style="color:#6366f1">\u2022</span><span class="bullet-text">${mathToHTML(b)}</span></div>`;});
-        html+=`</div></div>`;
       }
+      html+=`</div>`;
       html+=`</div>`;
     });
 
@@ -173,73 +152,21 @@ body{font-family:'Bricolage Grotesque',system-ui,sans-serif;background:#f7f5f0;-
   /* Auto-click the hidden link once data is ready */
   useEffect(()=>{if(dlData&&dlRef.current){dlRef.current.click();setTimeout(()=>{URL.revokeObjectURL(dlData.href);setDlData(null);},1500);}},[dlData]);
 
-  return <div style={{animation:"fadeUp 0.3s ease"}}>
-    <h2 style={{fontFamily:"'Bricolage Grotesque',sans-serif",fontSize:19,fontWeight:700,color:TH.text,marginBottom:11}}>{t.summaryDeck}</h2>
-    <div style={{background:TH.surface,borderRadius:16,border:"1px solid "+TH.border,boxShadow:"0 4px 24px rgba(0,0,0,0.07)",minHeight:280,display:"flex",flexDirection:"column",position:"relative",overflow:"hidden"}}>
-      {/* Top gradient bar */}
-      <div style={{position:"absolute",top:0,left:0,right:0,height:5,background:"linear-gradient(90deg, "+mt.accent+", "+mt.accentLight+", "+TH.purple+", "+TH.pink+")",borderRadius:"16px 16px 0 0"}}/>
-      {/* Slide number */}
-      <div style={{position:"absolute",top:16,right:20,fontSize:12,color:TH.textMuted,letterSpacing:1.5,fontWeight:700,fontFamily:"'JetBrains Mono',monospace"}}>{String(cur+1).padStart(2,"0")} / {String(slides.length).padStart(2,"0")}</div>
-
-      {/* TITLE / END slide */}
-      {(s.type==="title"||s.type==="end")&&<div style={{flex:1,display:"flex",flexDirection:"column",justifyContent:"center",alignItems:"center",padding:"36px clamp(24px,6vw,60px)",textAlign:"center",minHeight:240}}>
-        <div style={{fontSize:44,marginBottom:12}}>{sEmoji(s.type,0)}</div>
-        <h3 style={{fontFamily:"'Bricolage Grotesque',sans-serif",fontSize:"clamp(22px,4vw,40px)",fontWeight:800,lineHeight:1.1,marginBottom:8,background:"linear-gradient(135deg, "+mt.accent+", "+TH.purple+")",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",backgroundClip:"text"}}>{s.title}</h3>
-        <p style={{color:TH.textMuted,fontSize:14,letterSpacing:0.5}}>{s.sub}</p>
-      </div>}
-
-      {/* CONCEPT slide — professional layout */}
-      {s.type==="concept"&&<div style={{flex:1,display:"flex",flexDirection:"column",justifyContent:"center",padding:"36px clamp(24px,5vw,50px)"}}>
-        {/* Badge */}
-        <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:10}}>
-          <span style={{fontSize:22}}>{sEmoji("concept",s.idx)}</span>
-          <span style={{background:mt.accentBg,color:mt.ink,fontSize:11,fontWeight:800,padding:"3px 10px",borderRadius:5,letterSpacing:1.5,textTransform:"uppercase"}}>{t.concept}</span>
-        </div>
-        {/* Title */}
-        <h3 style={{fontFamily:"'Bricolage Grotesque',sans-serif",fontSize:"clamp(20px,3vw,30px)",color:mt.ink,marginBottom:14,fontWeight:800,lineHeight:1.15}}><MathText>{s.title}</MathText></h3>
-        {/* Bullet points — not paragraphs */}
-        <div style={{display:"flex",flexDirection:"column",gap:6,marginBottom:s.formula?12:0}}>
-          {toBullets(s.body).map((b,bi)=><div key={bi} style={{display:"flex",alignItems:"flex-start",gap:8}}>
-            <span style={{color:mt.ink,fontSize:14,lineHeight:1.4,flexShrink:0,fontWeight:800}}>{"\u2022"}</span>
-            <p style={{color:TH.textSecondary,fontSize:13,lineHeight:1.45}}><MathText>{b}</MathText></p>
-          </div>)}
-        </div>
-        {/* Formula box */}
-        {s.formula&&<div style={{fontFamily:"'JetBrains Mono',monospace",background:"linear-gradient(135deg, "+mt.accentBg+", rgba(99,102,241,0.04))",border:"1px solid "+mt.borderAccent,borderRadius:10,padding:"10px 16px",fontSize:14,color:mt.ink,maxWidth:"100%",overflow:"hidden",lineHeight:1.8,whiteSpace:"pre-wrap",wordBreak:"break-word"}}><MathText>{s.formula}</MathText></div>}
-      </div>}
-
-      {/* TIP slide */}
-      {s.type==="tip"&&<div style={{flex:1,display:"flex",flexDirection:"column",justifyContent:"center",padding:"36px clamp(24px,5vw,50px)"}}>
-        <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:10}}>
-          <span style={{fontSize:22}}>{sEmoji("tip",s.idx)}</span>
-          <span style={{background:"rgba(99,102,241,0.08)",color:TH.purple,fontSize:11,fontWeight:800,padding:"3px 10px",borderRadius:5,letterSpacing:1.5,textTransform:"uppercase"}}>{t.tipBadge}</span>
-        </div>
-        <h3 style={{fontFamily:"'Bricolage Grotesque',sans-serif",fontSize:"clamp(20px,3vw,28px)",color:TH.text,marginBottom:14,fontWeight:800,lineHeight:1.15}}>{s.title}</h3>
-        <div style={{display:"flex",flexDirection:"column",gap:6}}>
-          {toBullets(s.body).map((b,bi)=><div key={bi} style={{display:"flex",alignItems:"flex-start",gap:8}}>
-            <span style={{color:TH.purple,fontSize:14,lineHeight:1.4,flexShrink:0,fontWeight:800}}>{"\u2022"}</span>
-            <p style={{color:TH.textSecondary,fontSize:13,lineHeight:1.45}}><MathText>{b}</MathText></p>
-          </div>)}
-        </div>
-      </div>}
-
-      {/* Bottom decoration line */}
-      <div style={{position:"absolute",bottom:0,left:0,right:0,height:2,background:"linear-gradient(90deg, transparent, "+mt.accent+"20, transparent)"}}/>
+  const kind=s.type==="concept"?" board":s.type==="tip"?"":" is-cover";
+  return <div>
+    <div className="sec-head"><h2>{t.summaryDeck}</h2></div>
+    <div className={"slide"+kind} key={cur}>
+      <h3>{s.type==="concept"?<MathText>{s.title}</MathText>:s.title}</h3>
+      {s.sub&&<p>{s.sub}</p>}
+      {(s.type==="concept"||s.type==="tip")&&<ul>{toBullets(s.body).map((b,bi)=><li key={bi}><MathText>{b}</MathText></li>)}</ul>}
+      {s.formula&&<div className="formula"><MathText>{s.formula}</MathText></div>}
     </div>
-    {/* Nav */}
-    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginTop:9}}>
-      <button onClick={()=>setCur(Math.max(0,cur-1))} disabled={cur===0} style={{background:cur===0?TH.bgAlt:TH.surface,border:"1px solid "+TH.border,borderRadius:7,padding:"6px 14px",color:cur===0?TH.textFaint:TH.textSecondary,fontSize:12,fontWeight:600,cursor:cur===0?"default":"pointer",fontFamily:"inherit"}}>{"\u2190"}</button>
-      <div style={{display:"flex",gap:3}}>{slides.map((_,si)=><button key={si} onClick={()=>setCur(si)} style={{width:si===cur?16:5,height:5,borderRadius:3,background:si===cur?TH.accent:TH.borderLight,border:"none",cursor:"pointer",transition:"all 0.3s"}}/>)}</div>
-      <button onClick={()=>setCur(Math.min(slides.length-1,cur+1))} disabled={cur===slides.length-1} style={{background:cur===slides.length-1?TH.bgAlt:TH.surface,border:"1px solid "+TH.border,borderRadius:7,padding:"6px 14px",color:cur===slides.length-1?TH.textFaint:TH.textSecondary,fontSize:12,fontWeight:600,cursor:cur===slides.length-1?"default":"pointer",fontFamily:"inherit"}}>{"\u2192"}</button>
-    </div>
-    {/* Download — single click */}
-    <div style={{marginTop:14,background:TH.surface,border:"1px solid "+TH.border,borderRadius:10,padding:"12px 16px",boxShadow:TH.cardShadow,display:"flex",alignItems:"center",justifyContent:"space-between",gap:8}}>
-      <div style={{display:"flex",alignItems:"center",gap:6}}>
-        <span style={{fontSize:14}}>💾</span>
-        <span style={{fontSize:12,fontWeight:700,color:TH.text}}>{t.downloadSlides}</span>
-      </div>
-      <button onClick={doDownload} style={{background:mt.btnBg||mt.accent,border:"none",borderRadius:7,padding:"7px 20px",color:mt.btnText||"#1f1d2b",fontWeight:700,fontSize:12,cursor:"pointer",fontFamily:"inherit",boxShadow:"0 2px 6px "+mt.btnShadow,display:"flex",alignItems:"center",gap:5}}>{"\u2B07"} {lang==="es"?"Descargar":"Download"}</button>
-      {dlError&&<span style={{color:TH.redText,fontSize:12}}>{dlError}</span>}
+    <div className="slide-nav">
+      <button type="button" className="btn btn-ghost" disabled={cur===0} aria-label={lang==="es"?"Anterior":"Previous"} onClick={()=>setCur(cur-1)}><IconArrowLeft/></button>
+      <span>{cur+1} / {slides.length}</span>
+      <button type="button" className="btn btn-ghost" disabled={cur===slides.length-1} aria-label={lang==="es"?"Siguiente":"Next"} onClick={()=>setCur(cur+1)}><IconArrowRight/></button>
+      <button type="button" className="btn btn-sub" onClick={doDownload}>{t.downloadSlides}</button>
+      {dlError&&<span className="alert alert-error">{dlError}</span>}
     </div>
     {/* Hidden download link — auto-clicked by useEffect */}
     {dlData&&<a ref={dlRef} href={dlData.href} download={dlData.name} style={{display:"none"}}/>}

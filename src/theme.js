@@ -18,9 +18,6 @@ export const TH = {
   topBar: 'var(--bar-bg)', shadow: 'var(--shadow-sm)', cardShadow: 'var(--shadow-card)',
 };
 
-/* Rotating accent colors for numbered blocks. */
-export const AC = [TH.accentLight, TH.purple, TH.green, TH.red, TH.pink, TH.cyan];
-
 /* A color at N% opacity. Works with CSS variables (hex+alpha suffixes don't). */
 export const alpha = (color, pct) => `color-mix(in srgb, ${color} ${pct}%, transparent)`;
 
@@ -35,8 +32,3 @@ export const SUBJECT_NAME = {
 export const subjectName = (id, lang) =>
   (SUBJECT_NAME[lang] || SUBJECT_NAME.en)[id] || (SUBJECT_NAME[lang] || SUBJECT_NAME.en).general;
 
-/* Readable text color per subject (passes AA on its own tinted background). */
-export const SUBJECT_INK = {
-  light: { general: '#475569', math: '#8f5400', stats: '#3730a3', econ: '#047857', finance: '#0e7490' },
-  dark: { general: '#b6c2d2', math: '#f5a623', stats: '#a5b4fc', econ: '#34d399', finance: '#22d3ee' },
-};

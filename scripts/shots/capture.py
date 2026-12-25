@@ -16,7 +16,7 @@ from playwright.async_api import async_playwright
 BASE = os.environ.get('SHOTS_URL', 'http://localhost:5199/')
 OUT = os.path.join(os.path.dirname(__file__), '..', '..', 'public', 'screens')
 CHROME = os.environ.get('CHROME_PATH')  # optional: use an installed Chrome
-W, SCALE = 1180, 2
+W, H = 1190, 850
 # UI labels and example text per language (userAnswer = REVIEW_QA_*.userAnswer in fixtures.js)
 TEXT = {
     'es': {'topic': 'Elasticidad precio de la demanda', 'derivs': 'Derivadas', 'tangent': 'La pendiente de la recta tangente',
@@ -38,71 +38,56 @@ def save(png, name, theme, lang, width=1400):
     print('saved', os.path.relpath(path), img.size)
 
 
-async def clip(page, top_sel, bottom_sel=None, pad=20, max_h=None):
-    """Screenshot from the top of one element to the bottom of another, full app width."""
-    box = 'el => { const r = el.getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height }; }'
-    a = await page.locator(top_sel).first.evaluate(box)
-    b = await page.locator(bottom_sel or top_sel).first.evaluate(box)
-    y0 = max(0, a['y'] - pad)
-    y1 = b['y'] + b['height'] + pad
-    if max_h:
-        y1 = min(y1, y0 + max_h)
-    x0 = max(0, min(a['x'], b['x']) - pad)
-    x1 = max(a['x'] + a['width'], b['x'] + b['width']) + pad
-    return await page.screenshot(clip={'x': x0, 'y': y0, 'width': x1 - x0, 'height': y1 - y0}, full_page=True)
-
-
 async def shoot(browser, theme, lang):
+    """Every picture is 1400x1000 so the steps of the landing line up."""
     tx = TEXT[lang]
-    page = await browser.new_page(viewport={'width': W, 'height': 900}, device_scale_factor=SCALE)
+    page = await browser.new_page(viewport={'width': W, 'height': H}, device_scale_factor=2)
     page.on('pageerror', lambda e: print('pageerror:', e, file=sys.stderr))
     await page.goto(BASE + '?theme=' + theme + '&lang=' + lang, wait_until='networkidle')
-    await page.wait_for_timeout(700)
-    hide_anim = "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}.topbar,.sectabs-wrap{position:static!important}"
-    await page.add_style_tag(content=hide_anim)
 
-    # 1. Study home
-    await page.locator('.ask input[type=text]').first.fill(tx['topic'])
-    save(await clip(page, '.mm-home', '.mm-home', pad=0, max_h=760), 'home', theme, lang)
+    async def snap(name, sel=None, gap=84):
+        """Scrolls sel to just below the sticky bars, waits for the drawings to finish and takes the picture."""
+        y = await page.locator(sel).first.evaluate('(el) => el.getBoundingClientRect().top + scrollY') - gap if sel else 0
+        await page.evaluate('(y) => scrollTo({ top: y, behavior: "instant" })', y)
+        await page.wait_for_timeout(2600)
+        save(await page.screenshot(), name, theme, lang)
 
-    # 2. A finished explanation (opened from "recent")
+    # 1. Study home, with a topic typed in
+    await page.locator('.ask-topic input').fill(tx['topic'])
+    await page.evaluate('document.activeElement.blur()')
+    await snap('home')
+
+    # 2. A finished explanation (opened from the index), two steps into the worked example
     await page.locator('.recent-item', has_text=tx['derivs']).first.click()
     await page.wait_for_selector('.mm-results')
-    await page.wait_for_timeout(400)
-    save(await clip(page, '.res-tags', '.sec', pad=24, max_h=900), 'explain', theme, lang)
-    # Same screen at a narrower width for the landing hero, so the text reads at a glance
-    await page.set_viewport_size({'width': 800, 'height': 900})
-    await page.wait_for_timeout(300)
-    save(await clip(page, '.res-tags', '.sec', pad=22, max_h=820), 'hero', theme, lang, width=1200)
-    await page.set_viewport_size({'width': W, 'height': 900})
-    await page.wait_for_timeout(300)
+    await page.locator('.steps-foot .btn').click()
+    await snap('explain', '.xb-analogy', 150)
 
     # 3. Quiz, answered and corrected
     await page.get_by_role('tab', name='Quiz').click()
-    await page.wait_for_timeout(200)
     qs = page.locator('.q')
     await qs.nth(0).get_by_role('radio', name=tx['tangent']).click()
     await qs.nth(1).get_by_role('radio', name='6', exact=False).first.click()
     await qs.nth(2).get_by_role('radio').nth(1).click()
     await page.locator('.sec-actions .btn-sub').click()
-    await page.wait_for_timeout(300)
-    save(await clip(page, '.sec-head', '.q >> nth=1', pad=24), 'quiz', theme, lang)
+    await snap('quiz', '.sec-head', 150)
 
     # 4. Review card with the model answer
-    await page.get_by_role('button', name=tx['review']).first.click()
+    await page.locator('.nav').get_by_role('button', name=tx['review']).click()
     await page.wait_for_selector('.rv textarea')
     await page.locator('.rv textarea').fill(tx['answer'])
     await page.get_by_role('button', name=tx['reveal']).click()
-    await page.wait_for_timeout(400)
-    save(await clip(page, '.rv-top', '.rv-card', pad=24), 'review', theme, lang)
+    await snap('review')
 
     # 5. Knowledge map, with a topic highlighted
-    await page.get_by_role('button', name=tx['map']).first.click()
+    await page.locator('.nav').get_by_role('button', name=tx['map']).click()
     await page.wait_for_selector('.cm-topic')
-    await page.wait_for_timeout(300)
+    await page.wait_for_timeout(400)
+    y = await page.locator('.cm-wrap').evaluate('(el) => el.getBoundingClientRect().top + scrollY') - 90
+    await page.evaluate('(y) => scrollTo({ top: y, behavior: "instant" })', y)
     await page.locator('.cm-topic', has_text=tx['derivs']).last.hover()
-    await page.wait_for_timeout(250)
-    save(await clip(page, '.cm-wrap', '.cm-info', pad=16), 'map', theme, lang)
+    await page.wait_for_timeout(1500)
+    save(await page.screenshot(), 'map', theme, lang)
 
     await page.close()
 
