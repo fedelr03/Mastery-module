@@ -97,7 +97,7 @@ describe('/api/claude', () => {
   it('extra fields never reach the Claude API', async () => {
     await call(api, { token: 'u1', body: { ...body, stream: true, mcp_servers: [{}], service_tier: 'x', container: 'y', _meta: { ...body._meta, topic: 'extra' }, messages: [{ role: 'user', content: 'extra' }] } });
     const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(Object.keys(sent).sort()).toEqual(['max_tokens', 'messages', 'model', 'output_config', 'thinking']);
+    expect(Object.keys(sent).sort()).toEqual(['max_tokens', 'messages', 'model', 'output_config']);
   });
   it('a batch of simultaneous requests can not all slip past the budget', async () => {
     db.tables.usage_logs.push(log({ estimated_cost: api.LIMITS.dailyCost - 0.01, created_at: ago(1000) }));

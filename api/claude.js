@@ -1,6 +1,6 @@
 const { createClient } = require('@supabase/supabase-js');
 const crypto = require('crypto');
-const { buildRequest, estimateCost, expectedCost, cleanResponse } = require('./_lib/models');
+const { buildRequest, estimateCost, expectedCost, cleanResponse, isCacheable } = require('./_lib/models');
 const { preflight, bearerToken, readBody } = require('./_lib/http');
 const { parseClaudeRequest } = require('./_lib/validate');
 
@@ -349,7 +349,7 @@ async function handler(req, res) {
       return res.status(422).json({ error: { message: 'refusal' }, code: 'REFUSAL' });
     }
     data = cleanResponse(data);
-    setCache(cacheKey, data);
+    if (isCacheable(data)) setCache(cacheKey, data);
     return res.status(200).json(data);
   } catch (err) {
     await releaseReservation();
