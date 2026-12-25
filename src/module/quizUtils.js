@@ -6,13 +6,16 @@
 
    Strategy:
    - Look for "index N" / "índice N" (0-indexed) — most reliable when present.
-   - Fall back to "opción N" / "option N" (1-indexed).
-   - Fall back to "la respuesta correcta es <value>" — match that value against options.
+   - Fall back to "la opción correcta es la N" (1-indexed).
+   - Fall back to "la respuesta correcta es <value>" when it equals exactly one option.
    - If any hint yields a valid index that differs from correctIndex, override.
    - Always strip the reasoning trail from the explanation text.                          */
-const REASONING_TRAIL_RE=/\s*[.,;…]{0,3}\s*\b(esper[aá]|pero\s+esper[aá]|wait[,\s]+let\s+me|wait,?\s+|hmm+|hm+\b|no,?\s+(?:la\s+respuesta|esper[aá]|revis[aá]|esper[aá])|cambiando|re[-\s]?c[aá]lculo|recalculo|revis[aá]ndolo|revis[aá]\b|actualizo|actualizando|revisando|actually[,\s]+(?:the\s+|let\s+me)|let\s+me\s+(?:recheck|verify|double)|hold\s+on)\b[\s\S]*$/i;
-const INDEX_HINT_RE=/\b(?:index|[ií]ndice)\s*(?:es\s+|is\s+)?(\d)\b/i;
-const OPTION_HINT_RE=/\b(?:opci[oó]n|option)\s+(?:correcta\s+(?:es\s+(?:la\s+)?)?)?(\d)\b/i;
+/* The trail only counts when it starts a new clause and reads like someone changing their mind.
+   "espera" or "wait" inside a normal sentence ("el valor que se espera", "customers wait 5 minutes")
+   is part of the explanation and must stay. */
+const REASONING_TRAIL_RE=/(?:^|[.,;:!?…—–(]|\s-)\s*[¡¿(]*(?:pero\s+|but\s+|no,?\s+)?(?:esper[aá]\s*(?=[,.:;!…]|$)|wait\s*(?=[,.:;!…]|$)|wait\s+let\s+me|h+m+\b|no,?\s+la\s+respuesta\s+es|cambiando\s+(?:la\s+respuesta|a\s+)|re[-\s]?c[aá]lculo\s*:|recalculo\s*[,:]|revis[aá](?:ndolo|ndo)?\s*[,:]|actualizo\s|actually,|let\s+me\s+(?:recheck|re-check|verify|double)|hold\s+on\b)[\s\S]*$/i;
+const INDEX_HINT_RE=/(?:\b(?:que\s+)?es\s+(?:el\s+)?|\b(?:which\s+)?is\s+|\bcorrect\s?)(?:index|[ií]ndice)\s*(\d)\b(?!\s*[.,]\d|\s*%)/i;
+const OPTION_HINT_RE=/\b(?:opci[oó]n\s+correcta\s+es\s+(?:la\s+)?(?:opci[oó]n\s+)?|correct\s+option\s+is\s+(?:option\s+)?)(\d)\b(?!\s*[.,]\d|\s*%)/i;
 const ANSWER_HINT_RE=/\b(?:la\s+respuesta\s+correcta\s+es|the\s+correct\s+answer\s+is|respuesta\s*[:=]|answer\s*[:=])\s+([^.,;\n]{1,40}?)(?=[.,;\n]|\s+(?:que\s+es|which\s+is)|$)/i;
 
 function sanitizeMCQuestion(q){
@@ -21,42 +24,27 @@ function sanitizeMCQuestion(q){
   const curIdx=parseInt(q.correctIndex,10);
   let intendedIdx=null;
 
-  /* Heuristic 1: explicit 0-indexed "index N" */
+  /* Only second-guess correctIndex when the explanation says so. A number or percentage that
+     merely appears in the text is not evidence: it used to turn right answers into wrong ones. */
+
+  /* Heuristic 1: explicit 0-indexed "index N", said about the answer */
   const m1=origExpl.match(INDEX_HINT_RE);
   if(m1){const n=parseInt(m1[1],10);if(n>=0&&n<q.options.length)intendedIdx=n;}
 
-  /* Heuristic 2: 1-indexed "opción N" / "option N" (only if index hint absent) */
+  /* Heuristic 2: 1-indexed "la opción correcta es la N" (only if index hint absent) */
   if(intendedIdx===null){
     const m2=origExpl.match(OPTION_HINT_RE);
     if(m2){const n=parseInt(m2[1],10);if(n>=1&&n<=q.options.length)intendedIdx=n-1;}
   }
 
-  /* Heuristic 3: "la respuesta correcta es X" — match X against option text */
+  /* Heuristic 3: "la respuesta correcta es X" where X is exactly one of the options */
   if(intendedIdx===null){
     const m3=origExpl.match(ANSWER_HINT_RE);
     if(m3){
-      const hint=m3[1].trim().toLowerCase().replace(/[.,;]$/,"");
-      /* Exact-ish match: option contains the hint or vice-versa (case/accent-insensitive) */
-      const norm=(s)=>String(s).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
-      const nh=norm(hint);
-      if(nh.length>=1){
-        const candidates=q.options.map((opt,i)=>({i,v:norm(opt)}));
-        /* Prefer exact match, then containment */
-        let hit=candidates.find(c=>c.v===nh);
-        if(!hit)hit=candidates.find(c=>c.v.includes(nh)||nh.includes(c.v));
-        if(hit)intendedIdx=hit.i;
-      }
-    }
-  }
-
-  /* Heuristic 4: look for a percentage or numeric value in the explanation that matches an option */
-  if(intendedIdx===null){
-    const pctM=origExpl.match(/\b(\d+(?:[.,]\d+)?)\s*%/);
-    if(pctM){
-      const normStr=(s)=>String(s).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
-      const needle=normStr(pctM[0]);
-      const hit=q.options.map((opt,i)=>({i,v:normStr(opt)})).find(c=>c.v.includes(needle)||needle.includes(c.v.replace(/[^0-9.%]/g,"")));
-      if(hit)intendedIdx=hit.i;
+      const norm=(s)=>String(s).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[\s.,;]+$/,"").trim();
+      const nh=norm(m3[1]);
+      const hits=nh?q.options.map((opt,i)=>({i,v:norm(opt)})).filter(c=>c.v===nh):[];
+      if(hits.length===1)intendedIdx=hits[0].i;
     }
   }
 
@@ -76,9 +64,32 @@ function sanitizeMCQuestion(q){
   return out;
 }
 
+/* ═══════════ Make every question answerable ═══════════
+   The AI sometimes leaves out "type", sends "true" as text or gives an index that doesn't exist.
+   Those questions could never be answered right (or weren't counted). Fix what can be fixed and
+   drop what can't. */
+function normalizeQuestions(arr){
+  if(!Array.isArray(arr))return arr;
+  return arr.map((q)=>{
+    if(!q||typeof q!=="object")return null;
+    const type=q.type||(Array.isArray(q.options)?"mc":q.statement!==undefined?"tf":q.problem!==undefined?"solve":null);
+    if(type==="mc"){
+      const n=parseInt(q.correctIndex,10);
+      if(!q.question||!Array.isArray(q.options)||q.options.length<2||!(n>=0&&n<q.options.length))return null;
+      return{...q,type,correctIndex:n};
+    }
+    if(type==="tf"){
+      const a=typeof q.answer==="string"?q.answer.trim().toLowerCase():q.answer;
+      const answer=a===true||a==="true"||a==="verdadero"?true:a===false||a==="false"||a==="falso"?false:null;
+      return q.statement&&answer!==null?{...q,type,answer}:null;
+    }
+    return type==="solve"&&q.problem?{...q,type}:null;
+  }).filter(Boolean);
+}
+
 function sanitizeAllMC(parsed){
   if(!parsed||typeof parsed!=="object")return parsed;
-  const walk=(arr)=>Array.isArray(arr)?arr.map(sanitizeMCQuestion):arr;
+  const walk=(arr)=>Array.isArray(arr)?normalizeQuestions(arr.map(sanitizeMCQuestion)):arr;
   const out={...parsed};
   if(out.quiz)out.quiz=walk(out.quiz);
   if(out.exam)out.exam=walk(out.exam);
@@ -94,12 +105,11 @@ function shuffleMC(data){
     if(!Array.isArray(qs))return qs;
     return qs.map(q=>{
       if(q.type!=="mc"||!Array.isArray(q.options)||q.options.length<2)return q;
-      const correct=q.options[parseInt(q.correctIndex,10)];
       const indices=[...Array(q.options.length).keys()];
       /* Fisher-Yates shuffle */
       for(let i=indices.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[indices[i],indices[j]]=[indices[j],indices[i]];}
       const newOpts=indices.map(i=>q.options[i]);
-      const newIdx=newOpts.indexOf(correct);
+      const newIdx=indices.indexOf(parseInt(q.correctIndex,10));
       return{...q,options:newOpts,correctIndex:newIdx};
     });
   };
@@ -109,4 +119,4 @@ function shuffleMC(data){
   return d;
 }
 
-export { sanitizeMCQuestion, sanitizeAllMC, shuffleMC };
+export { sanitizeMCQuestion, normalizeQuestions, sanitizeAllMC, shuffleMC };

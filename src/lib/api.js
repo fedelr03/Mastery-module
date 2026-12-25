@@ -72,6 +72,9 @@ const ERRORS = [
   [/Could not verify your session/i, {
     es: 'No pudimos verificar tu sesión. Probá de nuevo en un momento.',
     en: "We couldn't verify your session. Try again in a moment." }],
+  [/Request too long/i, {
+    es: 'El texto es demasiado largo. Acortalo y probá de nuevo.',
+    en: 'That text is too long. Shorten it and try again.' }],
   [/refusal/i, {
     es: 'La IA no puede responder sobre ese tema. Probá con otro enfoque o con un tema de mate, estadística, economía o finanzas.',
     en: "The AI can't answer that one. Try another angle or a math, statistics, economics or finance topic." }],

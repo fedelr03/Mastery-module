@@ -7,6 +7,10 @@ import { YouTubeRecs } from "./parts";
 const SE={title:["\uD83C\uDFAF","\uD83E\uDDE0"],concept:["\uD83D\uDD11","\uD83D\uDC8E","\u26A1"],tip:["\uD83D\uDCA1","\uD83D\uDE80","\uD83C\uDF93"],end:["\uD83C\uDFC1","\uD83C\uDF89"]};
 function sEmoji(ty,i){const a=SE[ty]||SE.title;return a[i%a.length];}
 
+/* The slides are downloaded as a web page, so text written by the AI (or copied from an uploaded
+   file) must go in as text. Unescaped, a "<script>" in it would run when the file is opened. */
+const esc=(v)=>String(v??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+
 /* ═══════════ Slide Deck with single download card ═══════════ */
 function InlineDeck({content,t,lang,mt:_mt}){
   const mt=_mt||{accent:TH.accent,accentLight:TH.accentLight,accentBg:TH.accentBg,borderAccent:TH.borderAccent,ink:TH.accentText};
@@ -26,7 +30,7 @@ function InlineDeck({content,t,lang,mt:_mt}){
   /* ═══ Math-to-HTML converter: replicates MathText rendering as inline CSS HTML ═══ */
   const mathToHTML=(text)=>{
     if(!text)return"";
-    let s=String(text);
+    let s=esc(text);
     /* Combining marks: x̄ → styled overline */
     s=s.replace(/([a-zA-Z\u03B1-\u03C9])(\u0304)/g,'<span style="text-decoration:overline;text-decoration-thickness:1.5px;padding:0 1px">$1</span>');
     s=s.replace(/([a-zA-Z\u03B1-\u03C9])(\u0302)/g,'<span style="display:inline-block;position:relative;padding:0 1px">$1<span style="position:absolute;top:-0.35em;left:50%;transform:translateX(-50%);font-size:0.65em">\u0302</span></span>');
@@ -97,7 +101,7 @@ function InlineDeck({content,t,lang,mt:_mt}){
   const buildSlideHTML=()=>{
     const ac=mt.accent||"#e8940a";const acL=mt.accentLight||"#f5a623";const acBg=mt.accentBg||"rgba(245,166,35,0.07)";const bdAc=mt.borderAccent||"rgba(232,148,10,0.25)";
     const bulletSplit=(text)=>{if(!text)return[];return text.split(/(?<=[.!?])\s+/).filter(s=>s.trim().length>5).slice(0,4).map(b=>b.trim().replace(/\.$/,""));};
-    let html=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${content.title||"Slides"}</title>
+    let html=`<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com"><title>${esc(content.title||"Slides")}</title>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
 *{margin:0;box-sizing:border-box}
@@ -129,7 +133,7 @@ body{font-family:'Bricolage Grotesque',system-ui,sans-serif;background:#f7f5f0;-
       const pageNum=String(si+1).padStart(2,"0")+" / "+String(slides.length).padStart(2,"0");
       html+=`<div class="slide"><div class="bar"></div><div class="bot"></div><span class="num">${pageNum}</span>`;
       if(sl.type==="title"||sl.type==="end"){
-        html+=`<div class="center"><div class="emoji">${sEmoji(sl.type,0)}</div><h2 class="grad-title">${sl.title}</h2><p class="subtitle">${sl.sub}</p></div>`;
+        html+=`<div class="center"><div class="emoji">${sEmoji(sl.type,0)}</div><h2 class="grad-title">${esc(sl.title)}</h2><p class="subtitle">${esc(sl.sub)}</p></div>`;
       }else if(sl.type==="concept"){
         const bullets=bulletSplit(sl.body);
         html+=`<div class="left"><div style="display:flex;align-items:center;gap:12px;margin-bottom:18px"><span class="emoji-sm">${sEmoji("concept",sl.idx)}</span><span class="badge" style="background:${acBg};color:${ac}">${t.concept}</span></div>`;
@@ -142,7 +146,7 @@ body{font-family:'Bricolage Grotesque',system-ui,sans-serif;background:#f7f5f0;-
       }else if(sl.type==="tip"){
         const bullets=bulletSplit(sl.body);
         html+=`<div class="left"><div style="display:flex;align-items:center;gap:12px;margin-bottom:18px"><span class="emoji-sm">${sEmoji("tip",sl.idx)}</span><span class="badge" style="background:rgba(99,102,241,0.08);color:#6366f1">${t.tipBadge}</span></div>`;
-        html+=`<h3 class="slide-title" style="color:#2a2a3a">${sl.title}</h3>`;
+        html+=`<h3 class="slide-title" style="color:#2a2a3a">${esc(sl.title)}</h3>`;
         html+=`<div style="display:flex;flex-direction:column;gap:6px">`;
         bullets.forEach(b=>{html+=`<div class="bullet"><span class="bullet-dot" style="color:#6366f1">\u2022</span><span class="bullet-text">${mathToHTML(b)}</span></div>`;});
         html+=`</div></div>`;
@@ -161,14 +165,13 @@ body{font-family:'Bricolage Grotesque',system-ui,sans-serif;background:#f7f5f0;-
     setDlError("");
     try{
       const html=buildSlideHTML();
-      const b64=btoa(unescape(encodeURIComponent(html)));
-      const href="data:text/html;base64,"+b64;
-      const name=(content.title||"slides").replace(/[^\w\s]/g,"").trim().replace(/\s+/g,"_")+".html";
+      const href=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"}));
+      const name=(String(content.title||"").replace(/[^\p{L}\p{N}\s]/gu,"").trim().replace(/\s+/g,"_")||"slides")+".html";
       setDlData({href,name});
     }catch(e){console.error("Download error:",e);setDlError(e.message||"Error");}
   };
   /* Auto-click the hidden link once data is ready */
-  useEffect(()=>{if(dlData&&dlRef.current){dlRef.current.click();setTimeout(()=>setDlData(null),500);}},[dlData]);
+  useEffect(()=>{if(dlData&&dlRef.current){dlRef.current.click();setTimeout(()=>{URL.revokeObjectURL(dlData.href);setDlData(null);},1500);}},[dlData]);
 
   return <div style={{animation:"fadeUp 0.3s ease"}}>
     <h2 style={{fontFamily:"'Bricolage Grotesque',sans-serif",fontSize:19,fontWeight:700,color:TH.text,marginBottom:11}}>{t.summaryDeck}</h2>

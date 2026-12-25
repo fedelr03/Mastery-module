@@ -21,7 +21,7 @@ import { ML, ML_STATS, ML_ECON, ML_FINANCE } from "./loadingMessages";
 import { CHIPS, MOD_CONF, isBlockedInterest, INTEREST_WARN, RANDOM_INTERESTS, detectModLocal, isMathRelated } from "./subjects";
 import { MathText, deepFmt } from "./math";
 import { sanitizeAllMC, shuffleMC } from "./quizUtils";
-import { playDing, extractPdfText, safeParseJSON } from "./io";
+import { playDing, extractPdfText, safeParseJSON, MAX_FILE_MB, MAX_FILE_CHARS } from "./io";
 import { RichExplanation, YouTubeRecs, QuizCard, TFCard, SolveCard, FeynmanPrompt, RelatedTopics } from "./parts";
 import InlineDeck from "./Deck";
 import { IconSearch, IconUpload, IconArrowRight, IconArrowLeft, IconClose } from "../components/icons";
@@ -64,30 +64,31 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
   useEffect(()=>{store("mm_mode",mode);},[mode]);
   useEffect(()=>{store("mm_interest",isBlockedInterest(interest)?"":interest.trim());},[interest]);
   const[topicType,setTopicType]=useState("concept");/* "concept" | "problem" — auto-detected */
-  const[simplifiedBlocks,setSimplifiedBlocks]=useState(null);const[simplifying,setSimplifying]=useState(false);
+  const[simplifiedBlocks,setSimplifiedBlocks]=useState(null);const[simplifying,setSimplifying]=useState(false);const[simplifyError,setSimplifyError]=useState(false);
   const[feynmanDone,setFeynmanDone]=useState(false);
   const mc=MOD_CONF[mod]||MOD_CONF.general;
   const mt={accent:mc.accent,accentLight:mc.accentLight,accentBg:mc.accentBg,accentBgStrong:mc.accentBgStrong,accentText:dark?({general:"#94a3b8",math:"#f5a623",stats:"#a5b4fc",econ:"#34d399",finance:"#22d3ee"}[mod]||mc.accentLight):mc.accentText,borderAccent:mc.borderAccent,btnShadow:mc.btnShadow,btnBg:mc.btnBg||"#e8940a",btnText:mc.btnText||"#1f1d2b",ink:dark?({general:"#94a3b8",math:"#f5a623",stats:"#a5b4fc",econ:"#34d399",finance:"#22d3ee"}[mod]||mc.accentLight):mc.accentText};
   const fileRef=useRef(null);const usedRef=useRef(new Set());const classModRef=useRef("general");
+  const runRef=useRef(0);/* which request is on screen: answers from an older one must not replace it */
 
   const pickMsg=useCallback(()=>{const pool=mod==="stats"?ML_STATS:mod==="econ"?ML_ECON:mod==="finance"?ML_FINANCE:ML;const p=pool[lang]||pool.en;if(usedRef.current.size>=p.length)usedRef.current.clear();let i;do{i=Math.floor(Math.random()*p.length);}while(usedRef.current.has(i));usedRef.current.add(i);return p[i];},[lang,mod]);
   useEffect(()=>{if(phase!=="loading")return;setLoadingMsg(pickMsg());const iv=setInterval(()=>{setLoadingMsg(pickMsg());setLoadingPhase(p=>(p+1)%5);},8000);return()=>clearInterval(iv);},[phase,lang,pickMsg]);
   useEffect(()=>{if(phase==="loading"){setLoadProg(0);const st=Date.now();const iv=setInterval(()=>{const el=(Date.now()-st)/1000;/* Smooth S-curve: fast start, steady cruise, slows near end */const p=96*(1-Math.exp(-el/18))+(el>5?Math.min(el-5,25)*0.25:0);setLoadProg(Math.min(97,p));},200);return()=>clearInterval(iv);}if(phase==="complete"){setLoadProg(100);const tm=setTimeout(()=>setLoadProg(0),600);return()=>clearTimeout(tm);}},[phase]);
 
-  const handleFile=async(e)=>{const f=e.target.files?.[0];if(!f)return;setFile(f);setValidationError(false);setFileError("");const ext=f.name.split(".").pop().toLowerCase();try{if(ext==="pdf"||f.type==="application/pdf"){const buf=await f.arrayBuffer();const text=await extractPdfText(buf);if(!text||text.trim().length<10){setFileError(t.pdfError);setFile(null);setFileContent("");return;}setFileContent(text);}else{const text=await new Promise((r,j)=>{const rd=new FileReader();rd.onload=ev=>r(ev.target.result);rd.onerror=()=>j(new Error("fail"));rd.readAsText(f);});setFileContent(text);}}catch{setFileError(t.fileReadError);setFile(null);setFileContent("");}};
+  const handleFile=async(e)=>{const f=e.target.files?.[0];if(!f)return;if(f.size>MAX_FILE_MB*1024*1024){setFileError(lang==="es"?"El archivo pesa m\u00E1s de "+MAX_FILE_MB+" MB. Prob\u00E1 con uno m\u00E1s chico.":"The file is over "+MAX_FILE_MB+" MB. Try a smaller one.");e.target.value="";return;}setFile(f);setFileContent("");setValidationError(false);setFileError("");const ext=f.name.split(".").pop().toLowerCase();try{if(ext==="pdf"||f.type==="application/pdf"){const buf=await f.arrayBuffer();const text=await extractPdfText(buf);if(!text||text.trim().length<10){setFileError(t.pdfError);setFile(null);setFileContent("");return;}setFileContent(text);}else{const text=await new Promise((r,j)=>{const rd=new FileReader();rd.onload=ev=>r(ev.target.result);rd.onerror=()=>j(new Error("fail"));rd.readAsText(f);});if(!text.trim())throw new Error("empty");setFileContent(text.slice(0,MAX_FILE_CHARS));}}catch{setFileError(t.fileReadError);setFile(null);setFileContent("");}};
 
-  const reset=()=>{setPhase("idle");setContent(null);setTopic("");setFile(null);setFileContent("");setError(null);setValidationError(false);setQuizAnswers({});setQuizSubmitted(false);setExamAnswers({});setExamSubmitted(false);setChallengeAnswers({});setChallengeSubmitted(false);setActiveSection("explain");setFileError("");setMod("general");setTopicType("concept");setSimplifiedBlocks(null);setSimplifying(false);setFeynmanDone(false);setCardStatus(null);if(fileRef.current)fileRef.current.value="";usedRef.current.clear();window.scrollTo({top:0,behavior:"smooth"});};
+  const reset=()=>{runRef.current++;setPhase("idle");setContent(null);setTopic("");setFile(null);setFileContent("");setError(null);setValidationError(false);setQuizAnswers({});setQuizSubmitted(false);setExamAnswers({});setExamSubmitted(false);setChallengeAnswers({});setChallengeSubmitted(false);setActiveSection("explain");setFileError("");setMod("general");setTopicType("concept");setSimplifiedBlocks(null);setSimplifying(false);setSimplifyError(false);setFeynmanDone(false);setCardStatus(null);if(fileRef.current)fileRef.current.value="";usedRef.current.clear();window.scrollTo({top:0,behavior:"smooth"});};
 
 
   /* ── Save session to study history ── */
-  const saveHistory=async(parsedContent,savedTopic)=>{
+  const saveHistory=async(parsedContent,savedTopic,savedModule)=>{
     if(!session?.user?.id)return;
     try{
       const{error:histErr}=await supabase.from("study_history").insert({
         user_id:session.user.id,
         email:session.user.email,
         topic:savedTopic||topic||"Unknown",
-        module:classModRef.current,
+        module:savedModule||classModRef.current,
         mode,lang,level,
         content:parsedContent,
       });
@@ -115,6 +116,7 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
   /* ── Show a saved topic (from the map or the "recent" list) without calling the AI ── */
   const showSaved=(item)=>{
     if(!item||!item.content)return;
+    runRef.current++;/* if something was being generated, it goes to the history but not over this topic */
     const m=["math","stats","econ","finance","general"].includes(item.mod)?item.mod:"general";
     setContent(item.content);setTopic(item.topic||"");setMod(m);classModRef.current=m;
     if(["lite","fast","think"].includes(item.mode))setMode(item.mode);
@@ -122,7 +124,7 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
     setFile(null);setFileContent("");setError(null);setValidationError(false);
     setQuizAnswers({});setQuizSubmitted(false);setExamAnswers({});setExamSubmitted(false);
     setChallengeAnswers({});setChallengeSubmitted(false);
-    setSimplifiedBlocks(null);setFeynmanDone(false);setCardStatus(null);setActiveSection("explain");
+    setSimplifiedBlocks(null);setSimplifying(false);setSimplifyError(false);setFeynmanDone(false);setCardStatus(null);setActiveSection("explain");
     setPhase("complete");
     setTimeout(()=>window.scrollTo({top:0,behavior:"smooth"}),50);
   };
@@ -155,24 +157,28 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
     const go=async(overrideTopic)=>{
     /* If a related-topic chip triggered this, set topic state and carry topicType forward */
     const activeTopic=overrideTopic!==undefined?overrideTopic:topic;
+    /* A related topic starts clean. Without this, the file from the previous topic was sent along with it. */
+    const fileText=overrideTopic!==undefined?"":fileContent;
+    const run=++runRef.current;const live=()=>runRef.current===run;
+    let runMod="general";
     if(overrideTopic!==undefined){setTopic(overrideTopic);}
     try{
-    if(!activeTopic.trim()&&!fileContent)return;
-    if(!fileContent&&!isMathRelated(activeTopic)){setValidationError(true);return;}
+    if(!activeTopic.trim()&&!fileText)return;
+    if(!fileText&&!isMathRelated(activeTopic)){setValidationError(true);return;}
     /* Warm up AudioContext on user interaction so sound works when results arrive */
     try{const a=new(window.AudioContext||window.webkitAudioContext)();a.resume().then(()=>setTimeout(()=>{try{a.close();}catch(e){}},100));}catch(e){}
     const accessToken=await getAccessToken();
-    setValidationError(false);setPhase("loading");setError(null);setContent(null);setSimplifiedBlocks(null);setSimplifying(false);
+    setValidationError(false);setPhase("loading");setError(null);setContent(null);setSimplifiedBlocks(null);setSimplifying(false);setSimplifyError(false);
     setQuizAnswers({});setQuizSubmitted(false);setExamAnswers({});setExamSubmitted(false);setChallengeAnswers({});setChallengeSubmitted(false);
     setLoadingPhase(0);setActiveSection("explain");usedRef.current.clear();setCardStatus(null);
-    setMod("general");setClassifierReady(false);/* reset module + show detecting state */
+    setMod("general");classModRef.current="general";setClassifierReady(false);/* reset module + show detecting state */
     /* ── Fire-and-forget AI classifier: snaps colors + jokes + topic type pill within ~1s ── */
     /* Fires BEFORE the if(isLite) branch, so it works for ALL modes: lite, fast, think      */
-    const classifyInput=(activeTopic||fileContent||"").slice(0,400);
+    const classifyInput=(activeTopic||fileText||"").slice(0,400);
     const groupId=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
     let classifyP=Promise.resolve(null);
-    const localMod=fileContent?null:detectModLocal(activeTopic);
-    if(localMod){setMod(localMod);classModRef.current=localMod;setClassifierReady(true);classifyP=Promise.resolve(localMod);}
+    const localMod=fileText?null:detectModLocal(activeTopic);
+    if(localMod){runMod=localMod;setMod(localMod);classModRef.current=localMod;setClassifierReady(true);classifyP=Promise.resolve(localMod);}
     else if(classifyInput.trim().length>=2){
       classifyP=fetch("/api/claude",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+accessToken},
         body:JSON.stringify({model:"fast",max_tokens:25,
@@ -184,12 +190,16 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
         const raw=(d.content||[]).map(b=>b.text||"").join("").trim();
         let parsed={};
         try{parsed=JSON.parse(raw);}catch(e){/* fallback: try to extract words */const m=raw.toLowerCase().replace(/[^a-z]/g," ");if(m.includes("stats"))parsed.module="stats";else if(m.includes("econ"))parsed.module="econ";else if(m.includes("finance"))parsed.module="finance";else if(m.includes("math"))parsed.module="math";if(m.includes("problem"))parsed.type="problem";else if(m.includes("concept"))parsed.type="concept";}
-        if(["math","stats","econ","finance"].includes(parsed.module)){setMod(parsed.module);classModRef.current=parsed.module;}
-        if(parsed.type==="problem"||parsed.type==="concept"){setTopicType(parsed.type);}
-        setClassifierReady(true);
+        const okMod=["math","stats","econ","finance"].includes(parsed.module);
+        if(okMod)runMod=parsed.module;
+        if(live()){
+          if(okMod){setMod(parsed.module);classModRef.current=parsed.module;}
+          if(parsed.type==="problem"||parsed.type==="concept"){setTopicType(parsed.type);}
+          setClassifierReady(true);
+        }
         return ["math","stats","econ","finance"].includes(parsed.module)?parsed.module:null;
       })
-      .catch(()=>{setClassifierReady(true);return null;});
+      .catch(()=>{if(live())setClassifierReady(true);return null;});
     }
     /* Wait briefly for the classifier so the tutor role matches THIS topic.
        Reading `mod` here would give the previous topic's subject (stale state). */
@@ -197,7 +207,7 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
 
     const isFast=mode==="fast";
     const isLite=mode==="lite";
-    const prompt=fileContent?"Topic: "+(activeTopic||"Analyze this math content")+"\n\nContent:\n"+fileContent.slice(0,5000):"Topic: "+activeTopic;
+    const prompt=fileText?"Topic: "+(activeTopic||"Analyze this math content")+"\n\nContent:\n"+fileText.slice(0,5000):"Topic: "+activeTopic;
     const modConf=MOD_CONF[detectedMod]||MOD_CONF.general;
     const roleStr=lang==="es"?modConf.roleEs:modConf.roleEn;
     const langRule=lang==="es"?"CRÍTICO — IDIOMA Y CALIDAD:\n1. TODO el contenido en español argentino natural (voseo, cálido e informal). Usá 'vos' no 'tú'. Ejemplos: 'Imaginá que...', 'Básicamente lo que pasa es...', 'Ponele que tenés...'\n2. ORTOGRAFÍA Y ACENTOS: escribí SIEMPRE con acentos correctos. Ejemplos: 'fichó' no 'fico', 'también' no 'tambien', 'después' no 'despues', 'así' no 'asi'. Revisá cada palabra.\n3. TÉRMINOS TÉCNICOS: los términos técnicos aceptados en español (backpropagation, machine learning, overfitting, clustering) pueden quedarse en inglés. Todo lo demás en español.\n4. ETIQUETAS OBLIGATORIAS EN ESPAÑOL: el campo 'label' de bloques analogy DEBE ser 'Pensalo así' (no 'Think of it like this'). El campo 'title' de bloques steps DEBE empezar con 'Ejemplo Resuelto:' (no 'Worked Example:'). Los pasos deben decir 'Paso 1:', 'Paso 2:' etc.\n5. NUNCA uses / (barra) entre palabras en texto explicativo. Escribí 'dado que' no 'dado/que', 'verdadero o falso' no 'verdadero/falso'.\n6. PROHIBIDO: insultos, malas palabras o lenguaje ofensivo en cualquier idioma (no 'jodido', 'mierda', 'pelotudo', 'carajo', ni similares). Mantené todo respetuoso y profesional.\n7. NUNCA uses términos en inglés como 'Net Income', 'Revenue', 'Current Assets' — usá 'Ingreso Neto', 'Ingresos', 'Activos Corrientes'. Abreviaturas estándar (ROE, ROA, NPV, WACC, CAPM) están bien.":"All JSON string values in English. NEVER use insults or offensive language in any language.";
@@ -236,7 +246,9 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
         if(!parsed.keyConcepts||!Array.isArray(parsed.keyConcepts))parsed.keyConcepts=[];
         if(!parsed.applications||!Array.isArray(parsed.applications))parsed.applications=[];
         if(!parsed.explanationBlocks||!Array.isArray(parsed.explanationBlocks))parsed.explanationBlocks=[];
-        const finalLite=shuffleMC(deepFmt(sanitizeAllMC(parsed)));setContent(finalLite);setPhase("complete");playDing();saveHistory(finalLite,activeTopic||finalLite.title||"file");
+        const finalLite=shuffleMC(deepFmt(sanitizeAllMC(parsed)));saveHistory(finalLite,activeTopic||finalLite.title||"file",runMod);
+        if(!live())return;
+        setContent(finalLite);setPhase("complete");playDing();
         if(parsed.topicType==="problem"||parsed.topicType==="concept")setTopicType(parsed.topicType);
         setTimeout(()=>window.scrollTo({top:0,behavior:"smooth"}),200);
       }else{
@@ -260,9 +272,9 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
           fetch("/api/claude",{method:"POST",headers:authH,signal:controller.signal,
             body:JSON.stringify({model:"fast",max_tokens:isFast?3500:5000,
               _meta:{topic:activeTopic||"file",module:detectedMod,mode:mode+"_haiku",lang,level,request_group_id:groupId},
-              system:haikuSystem,messages:[{role:"user",content:prompt}]})}),
+              system:haikuSystem,messages:[{role:"user",content:prompt}]})}).catch(e=>{if(e.name==="AbortError")throw e;return null;}),/* no quiz is better than no explanation */
         ]);
-        const [sonnetData,haikuData]=await Promise.all([readJson(sonnetRes),readJson(haikuRes).catch(e=>({error:{message:String(e&&e.message||e)}}))]);
+        const [sonnetData,haikuData]=await Promise.all([readJson(sonnetRes),(haikuRes?readJson(haikuRes):Promise.reject(new Error("network"))).catch(e=>({error:{message:String(e&&e.message||e)}}))]);
         clearTimeout(timeout);
         if(sonnetData.error)throw new Error(sonnetData.error.message||sonnetData.error);
         if(haikuData.error)console.warn("Quiz/tips call failed:",haikuData.error);
@@ -296,22 +308,26 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
         if(!parsed.keyConcepts||!Array.isArray(parsed.keyConcepts))parsed.keyConcepts=[];
         if(!parsed.applications||!Array.isArray(parsed.applications))parsed.applications=[];
         if(!parsed.explanationBlocks||!Array.isArray(parsed.explanationBlocks))parsed.explanationBlocks=[];
-        const finalFull=shuffleMC(deepFmt(sanitizeAllMC(parsed)));setContent(finalFull);setPhase("complete");playDing();saveHistory(finalFull,activeTopic||finalFull.title||"file");
+        const finalFull=shuffleMC(deepFmt(sanitizeAllMC(parsed)));saveHistory(finalFull,activeTopic||finalFull.title||"file",runMod);
+        if(!live())return;
+        setContent(finalFull);setPhase("complete");playDing();
         if(parsed.topicType==="problem"||parsed.topicType==="concept")setTopicType(parsed.topicType);
         setTimeout(()=>window.scrollTo({top:0,behavior:"smooth"}),200);
       }/* end fast/think else */
     }catch(err){
       console.error(err);
+      if(!live())return;
       setError(friendlyError(err.name==="AbortError"?"AbortError":err.message,lang));setPhase("idle");
     }
 
-    }catch(outerErr){console.error("go() error:",outerErr);setError(friendlyError(outerErr.message,lang));setPhase("idle");}
+    }catch(outerErr){console.error("go() error:",outerErr);if(!live())return;setError(friendlyError(outerErr.message,lang));setPhase("idle");}
   };
 
   /* ═══════════ "I didn't understand" — one-shot simpler explanation ═══════════ */
   const simplify=async()=>{
     if(simplifiedBlocks||simplifying||!content)return;
-    setSimplifying(true);
+    const run=runRef.current;
+    setSimplifying(true);setSimplifyError(false);
     try{
       const accessToken=await getAccessToken();
       const modConf=MOD_CONF[mod]||MOD_CONF.general;
@@ -332,7 +348,7 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
         }),
       });
       const data=await readJson(res);clearTimeout(timeout);
-      if(data.error)throw new Error(data.error.message);
+      if(data.error)throw new Error(data.error.message||data.error);
       const raw=(data.content||[]).map(b=>b.text||"").join("");
       let parsed;
       try{parsed=safeParseJSON(raw);}catch(e){parsed=null;}
@@ -342,9 +358,9 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
       else if(parsed&&Array.isArray(parsed.blocks)&&parsed.blocks.length>0)blocks=parsed.blocks;
       else if(parsed&&Array.isArray(parsed.explanationBlocks)&&parsed.explanationBlocks.length>0)blocks=parsed.explanationBlocks;
       else if(parsed&&parsed.type&&parsed.text)blocks=[parsed];/* single block object */
-      if(blocks){setSimplifiedBlocks(deepFmt(blocks));}
-      else{throw new Error("Bad format");}
-    }catch(err){console.error("simplify error:",err);setSimplifiedBlocks([{type:"text",text:lang==="es"?"No se pudo generar una explicaci\u00F3n m\u00E1s simple. Intent\u00E1 de nuevo con otro tema.":"Could not generate a simpler explanation. Try again with another topic."}]);}
+      if(!blocks)throw new Error("Bad format");
+      if(runRef.current===run)setSimplifiedBlocks(deepFmt(blocks));
+    }catch(err){console.error("simplify error:",err);if(runRef.current===run)setSimplifyError(true);}
     finally{setSimplifying(false);}
   };
 
@@ -405,7 +421,7 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
         <form className="ask card" onSubmit={e=>{e.preventDefault();if(canGo)go();}}>
           <div className={"ask-row ask-topic"+(validationError?" is-error":"")}>
             <IconSearch/>
-            <input type="text" value={topic} placeholder={t.placeholder} aria-label={x.topicLabel} autoComplete="off" enterKeyHint="go"
+            <input type="text" value={topic} placeholder={t.placeholder} aria-label={x.topicLabel} maxLength={2000} autoComplete="off" enterKeyHint="go"
               onChange={e=>{setTopic(e.target.value);setValidationError(false);}}/>
             <button type="button" className={"icon-btn"+(file?" is-on":"")} title={x.attach} aria-label={x.attach} onClick={()=>fileRef.current?.click()}><IconUpload/></button>
           </div>
@@ -417,7 +433,7 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
 
           <div className={"ask-row ask-interest"+(interest?" has-value":"")+(interestError?" is-error":"")}>
             <span className="ask-emoji" aria-hidden="true">🎯</span>
-            <input type="text" value={interest} placeholder={t.interestPlaceholder.replace(/^\S+\s/,"")} aria-label={x.interestLabel} autoComplete="off"
+            <input type="text" value={interest} placeholder={t.interestPlaceholder.replace(/^\S+\s/,"")} aria-label={x.interestLabel} maxLength={80} autoComplete="off"
               onChange={e=>{setInterest(e.target.value);setInterestError(isBlockedInterest(e.target.value));}}/>
             <button type="button" className="icon-btn" title={x.randomInterest} aria-label={x.randomInterest}
               onClick={()=>{setInterest(RANDOM_INTERESTS[Math.floor(Math.random()*RANDOM_INTERESTS.length)]);setInterestError(false);}}><span aria-hidden="true">🎲</span></button>
@@ -499,6 +515,7 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
         <RichExplanation blocks={content.explanationBlocks} lang={lang}/>
         {!simplifiedBlocks&&<div className="simplify">
           <button type="button" className="btn btn-dashed" disabled={simplifying} onClick={simplify}>{simplifying?<><span className="spinner"/>{t.simplifying}</>:t.didntUnderstand}</button>
+          {simplifyError&&<div className="alert alert-error" role="alert" style={{marginTop:10}}>{lang==="es"?"No se pudo generar una explicaci\u00F3n m\u00E1s simple. Prob\u00E1 de nuevo.":"Couldn\u2019t generate a simpler explanation. Try again."}</div>}
         </div>}
         {simplifiedBlocks&&<div className="simpler">
           <span className="tag tag-green">💡 {t.simplerExplain}</span>
@@ -534,7 +551,7 @@ export default function MasteryModule({session, level, lang, dark, pendingLoad, 
 
         <RelatedTopics topics={content.relatedTopics} t={t} onSelect={(label)=>{
           /* carry topicType forward — do not reset */
-          setPhase("idle");setContent(null);setError(null);setSimplifiedBlocks(null);setSimplifying(false);setFeynmanDone(false);
+          setPhase("idle");setContent(null);setError(null);setSimplifiedBlocks(null);setSimplifying(false);setSimplifyError(false);setFeynmanDone(false);
           setQuizAnswers({});setQuizSubmitted(false);setExamAnswers({});setExamSubmitted(false);
           setChallengeAnswers({});setChallengeSubmitted(false);setActiveSection("explain");setMod("general");setCardStatus(null);
           setFile(null);setFileContent("");

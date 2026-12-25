@@ -3,9 +3,10 @@
    Each screen lives in its own file and is loaded only when opened.
    ═══════════════════════════════════════════════════ */
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
-import { supabase } from './supabase';
+import { supabase, authLink } from './supabase';
 import { usePrefs } from './lib/prefs';
 import TopBar from './components/TopBar';
+import ErrorBoundary from './components/ErrorBoundary';
 
 const loadLanding = () => import('./LandingPage');
 const loadStudy = () => import('./module/MasteryModule');
@@ -60,7 +61,7 @@ export default function App() {
   const [account, setAccount] = useState(null); // { username, level, role }
   const [view, setView] = useState('study');
   const [pendingLoad, setPendingLoad] = useState(null);
-  const [confirmedEmail, setConfirmedEmail] = useState(false);
+  const confirmedEmail = !authLink.error && (authLink.type === 'signup' || authLink.type === 'email');
   const [needsNewPassword, setNeedsNewPassword] = useState(false);
   const [dueCount, setDueCount] = useState(0);
   const loadedFor = useRef(null);
@@ -83,12 +84,19 @@ export default function App() {
   }, []);
 
   /* Username typed at sign-up is saved once the account exists, then the profile is read. */
-  const loadAccount = useCallback(async (uid) => {
+  const loadAccount = useCallback(async (uid, email) => {
     try {
-      const pending = localStorage.getItem('mm_pending_username');
-      if (pending) {
-        const { error } = await supabase.from('profiles').update({ username: pending }).eq('id', uid);
-        if (!error) localStorage.removeItem('mm_pending_username');
+      const raw = localStorage.getItem('mm_pending_username');
+      if (raw) {
+        // Only for the account it was typed for: on a shared computer, the next person to
+        // log in used to get this name.
+        let pending;
+        try { pending = JSON.parse(raw); } catch { pending = null; }
+        if (!pending?.email) pending = { name: raw, email: localStorage.getItem('mm_last_email') }; // saved by the previous version
+        if (String(pending.email).toLowerCase() === String(email).toLowerCase()) {
+          const { error } = await supabase.from('profiles').update({ username: String(pending.name).slice(0, 40) }).eq('id', uid);
+          if (!error) localStorage.removeItem('mm_pending_username');
+        }
       }
     } catch { /* ignore */ }
     try {
@@ -102,21 +110,21 @@ export default function App() {
 
   /* ── Session ── */
   useEffect(() => {
-    const hash = window.location.hash;
-    if (hash) {
-      const type = new URLSearchParams(hash.replace(/^#/, '')).get('type');
-      if (type === 'signup' || type === 'email') setConfirmedEmail(true);
-      // "recovery" is handled by the PASSWORD_RECOVERY event below
-      window.history.replaceState(null, '', window.location.pathname);
-    }
-
     // If Supabase is unreachable (e.g. the project is paused) getSession can hang;
     // without the timeout the app would stay on the loading screen forever.
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Supabase getSession timeout')), 8000));
     Promise.race([supabase.auth.getSession(), timeout])
-      .then(({ data }) => setSession(data.session))
+      .then(({ data }) => {
+        // The PASSWORD_RECOVERY event below can fire before this screen is listening, so check the link too.
+        if (authLink.type === 'recovery' && data.session) setNeedsNewPassword(true);
+        setSession(data.session);
+      })
       .catch((err) => { console.error('Could not restore session:', err); setSession(null); })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        // Clean the address bar only now: the client needs the link's data to open the session.
+        if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
+        setLoading(false);
+      });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, next) => {
       if (event === 'PASSWORD_RECOVERY') { setNeedsNewPassword(true); return; }
@@ -140,8 +148,9 @@ export default function App() {
     }
     if (loadedFor.current === userId) return;
     loadedFor.current = userId;
-    loadAccount(userId);
+    loadAccount(userId, session?.user?.email);
     loadDueCount(userId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, loadAccount, loadDueCount]);
 
   /* Cards become due while the tab is in the background: recount when the user comes back. */
@@ -166,7 +175,7 @@ export default function App() {
     </Suspense>
   );
 
-  if (!session) return <Suspense fallback={splash}><LandingPage confirmedEmail={confirmedEmail} /></Suspense>;
+  if (!session) return <Suspense fallback={splash}><LandingPage confirmedEmail={confirmedEmail} linkError={authLink.error} /></Suspense>;
 
   if (account === null) return splash;
 
@@ -188,6 +197,7 @@ export default function App() {
       <TopBar view={view} setView={setView} isAdmin={isAdmin} dueCount={dueCount}
         name={account.username} email={session.user.email} onLogout={handleLogout} />
       <main>
+        <ErrorBoundary key={view}>
         <Suspense fallback={<div className="page"><div className="skeleton" style={{ height: 220 }} /></div>}>
           {view === 'admin' && isAdmin && <AdminDashboard />}
           {view === 'profile' && (
@@ -202,6 +212,8 @@ export default function App() {
             <ReviewMode session={session} onDone={backToStudy} onProgress={() => loadDueCount(userId)} />
           )}
         </Suspense>
+        </ErrorBoundary>
+        <ErrorBoundary>
         <Suspense fallback={<div className="page"><div className="skeleton" style={{ height: 220 }} /></div>}>
           {/* The study screen stays mounted so a module being generated isn't lost when you look at another tab. */}
           <div hidden={view !== 'study'}>
@@ -209,6 +221,7 @@ export default function App() {
               pendingLoad={pendingLoad} onLoadDone={() => setPendingLoad(null)} onCardAdded={() => loadDueCount(userId)} />
           </div>
         </Suspense>
+        </ErrorBoundary>
       </main>
     </div>
   );

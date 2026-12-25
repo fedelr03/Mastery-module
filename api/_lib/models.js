@@ -120,10 +120,17 @@ function estimateCost(model, usage) {
   return (inTok * inP + outTok * outP + cRead * (p.cacheRead || 0) + cWrite * (p.cacheWrite || 0)) / 1_000_000;
 }
 
+/* What a request will probably cost, held against the user's budget while it runs so that
+   several at once can't go far past it. Answers use about a third of the room they get. */
+function expectedCost(model, body) {
+  const chars = (body.system || '').length + (body.messages || []).reduce((n, m) => n + String(m.content || '').length, 0);
+  return estimateCost(model, { input_tokens: Math.ceil(chars / 3), output_tokens: Math.ceil((body.max_tokens || 0) * 0.3) });
+}
+
 /* Keep only text blocks (thinking blocks are empty by default and the app doesn't use them). */
 function cleanResponse(data) {
   if (!data || !Array.isArray(data.content)) return data;
   return { ...data, content: data.content.filter((b) => b && b.type === 'text') };
 }
 
-module.exports = { MODELS, LEGACY, PRICES, SCHEMAS, taskProfile, buildRequest, estimateCost, cleanResponse };
+module.exports = { MODELS, LEGACY, PRICES, SCHEMAS, taskProfile, buildRequest, estimateCost, expectedCost, cleanResponse };

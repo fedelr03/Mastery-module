@@ -1,11 +1,8 @@
 const { createClient } = require('@supabase/supabase-js');
 const crypto = require('crypto');
-const { buildRequest, estimateCost, cleanResponse } = require('./_lib/models');
-
-// Public (anon) key, same one the browser app ships with. Used to verify login
-// tokens when the service-role key isn't configured.
-const PUBLIC_ANON_KEY = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY
-  || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxkeXd4b3hhbnVsbW5qdGNtdWNnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQzODY3MDUsImV4cCI6MjA4OTk2MjcwNX0.A9L18tI9xEAy66n7kfMu6wSNjWvVNjaq1wcc7j-EVi4';
+const { buildRequest, estimateCost, expectedCost, cleanResponse } = require('./_lib/models');
+const { preflight, bearerToken, readBody } = require('./_lib/http');
+const { parseClaudeRequest } = require('./_lib/validate');
 
 // ─── Speed: reuse connections and skip repeated work ────────────────────────
 // One Supabase client per key for the life of the instance (before, each request
@@ -45,7 +42,7 @@ async function verifyToken(sbAuth, token) {
 }
 
 // ─── In-memory response cache ────────────────────────────────────────────────
-// Key: "<topic>|<level>|<lang>|<module>"  →  { data, expiresAt }
+// Key: hash of the full request  →  { data, expiresAt }
 // Best-effort: resets on cold starts, but very effective under real load.
 const responseCache = new Map();
 const CACHE_TTL_MS  = 60 * 60 * 1000; // 1 hour
@@ -77,7 +74,6 @@ function setCache(key, data) {
   responseCache.set(key, { data, expiresAt: Date.now() + CACHE_TTL_MS });
 }
 
-// ─── Per-user cooldown ───────────────────────────────────────────────────────
 // ─── Per-user sliding-window burst allowance ────────────────────────────────
 // Each user may fire up to BURST_MAX requests within any BURST_WINDOW_MS window.
 // This allows the classifier+Sonnet+Haiku parallel fan-out from a single click
@@ -141,19 +137,29 @@ const LIMITS = {
   pendingTtlMs: 5 * 60 * 1000, // reservations older than this are stale (crashed instance) and don't count
 };
 
-/* Returns null if the user may proceed, or the 429 payload if not. */
-async function checkLimits(sb, userId, now = Date.now()) {
+/* Returns null if the user may proceed, or the 429 payload if not.
+   `ownId` is this request's own reservation, which doesn't count against itself. */
+async function checkLimits(sb, userId, { now = Date.now(), ownId = null } = {}) {
   const dayStart = new Date(now); dayStart.setUTCHours(0, 0, 0, 0);
   const since = new Date(Math.min(dayStart.getTime(), now - 3600 * 1000)).toISOString();
-  const { data: rows, error } = await sb
-    .from('usage_logs')
-    .select('created_at, estimated_cost, mode')
-    .eq('user_id', userId)
-    .gte('created_at', since)
-    .limit(5000);
-  if (error) throw error;
+  // Supabase returns at most 1,000 rows per query, so read every page: a heavy day used to be undercounted.
+  const PAGE = 1000;
+  const rows = [];
+  for (let from = 0; from < 10 * PAGE; from += PAGE) {
+    const { data, error } = await sb
+      .from('usage_logs')
+      .select('id, created_at, estimated_cost, mode')
+      .eq('user_id', userId)
+      .gte('created_at', since)
+      .order('created_at', { ascending: false })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
   let spent = 0; let lastMinute = 0; let lastHour = 0;
-  (rows || []).forEach((r) => {
+  rows.forEach((r) => {
+    if (ownId !== null && r.id === ownId) return;
     const t = new Date(r.created_at).getTime();
     if (r.mode === PENDING && now - t > LIMITS.pendingTtlMs) return;
     if (t >= dayStart.getTime()) spent += parseFloat(r.estimated_cost) || 0;
@@ -179,19 +185,7 @@ async function checkLimits(sb, userId, now = Date.now()) {
 
 // ─── Main handler ────────────────────────────────────────────────────────────
 async function handler(req, res) {
-  /* ── CORS ── */
-  // The app calls this endpoint from its own domain, so other websites don't need access.
-  // (Before, '*' let any site call it from a visitor's browser.)
-  const origin = req.headers.origin;
-  if (origin) {
-    let sameSite = false;
-    try { sameSite = new URL(origin).host === req.headers.host || /^https?:\/\/localhost(:\d+)?$/.test(origin); } catch (_) { /* malformed origin */ }
-    if (sameSite) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Vary', 'Origin'); }
-  }
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  if (preflight(req, res)) return undefined;
 
   /* ── Env vars ── */
   const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY;
@@ -201,33 +195,29 @@ async function handler(req, res) {
   if (!ANTHROPIC_KEY) return res.status(500).json({ error: 'Server missing API key configuration.' });
 
   /* ── Auth check ── */
-  const token = (req.headers.authorization || '').replace('Bearer ', '');
+  const token = bearerToken(req);
   if (!token) return res.status(401).json({ error: 'Not authenticated. Please log in.' });
 
-  // Always verify the token. Before, if SUPABASE_SERVICE_ROLE_KEY was missing,
-  // any non-empty token was accepted with no rate limit or budget.
-  //
-  // The session check, the role lookup and the usage limits used to run one after
-  // another (three round trips before Claude was even called). They now run at the
-  // same time. The role and limit lookups are started with the user id read from the
-  // token, and are only used once Supabase confirms that token belongs to that user.
-  const sbLog = SB_SERVICE_KEY ? clientFor(SB_URL, SB_SERVICE_KEY) : null;
+  // Without the service key there is no way to enforce the budget, so nothing is sent to Claude.
+  if (!SB_SERVICE_KEY) return res.status(500).json({ error: 'Server missing database configuration.' });
+
+  // Check the shape of the request before spending any time on it.
+  const parsed = parseClaudeRequest(readBody(req));
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  const { meta } = parsed;
+
+  // The session check and the role lookup run at the same time. The lookup is started with
+  // the user id read from the token, and is only used once Supabase confirms that the token
+  // belongs to that user.
+  const sbLog = clientFor(SB_URL, SB_SERVICE_KEY);
   const claimedId = peekToken(token).sub;
-  const lookRole = (uid) => {
-    const sbRole = sbLog
-      || createClient(SB_URL, PUBLIC_ANON_KEY, { global: { headers: { Authorization: 'Bearer ' + token } }, auth: { persistSession: false, autoRefreshToken: false } });
-    return Promise.resolve(sbRole.from('profiles').select('role').eq('id', uid).maybeSingle())
-      .then(({ data }) => ({ role: data?.role || null }), (err) => ({ err }));
-  };
-  const lookLimits = (uid) => (sbLog
-    ? checkLimits(sbLog, uid).then((verdict) => ({ verdict }), (err) => ({ err }))
-    : Promise.resolve({ verdict: null }));
+  const lookRole = (uid) => Promise.resolve(sbLog.from('profiles').select('role').eq('id', uid).maybeSingle())
+    .then(({ data, error }) => (error ? { err: error } : { role: data?.role || null }), (err) => ({ err }));
   let roleP = claimedId ? lookRole(claimedId) : null;
-  let limitsP = claimedId ? lookLimits(claimedId) : null;
 
   let user = null;
   try {
-    user = await verifyToken(clientFor(SB_URL, SB_SERVICE_KEY || PUBLIC_ANON_KEY), token);
+    user = await verifyToken(sbLog, token);
     if (!user) return res.status(401).json({ error: 'Invalid session. Please log in again.' });
   } catch (authErr) {
     console.error('Auth check failed:', authErr);
@@ -236,99 +226,92 @@ async function handler(req, res) {
 
   /* ── Blocked users can't use the AI (before, the block only hid the UI) ── */
   // Early lookups only count if they were made for the user Supabase just confirmed.
-  if (user.id !== claimedId) { roleP = lookRole(user.id); limitsP = lookLimits(user.id); }
-  let isAdminUser = false;
+  if (user.id !== claimedId) roleP = lookRole(user.id);
   const roleRes = await roleP;
-  if (roleRes?.err) console.error('Role check failed (non-blocking):', roleRes.err);
-  if (roleRes?.role === 'blocked') {
+  if (roleRes.err) { // can't tell whether the account is blocked: don't let it through
+    console.error('Role check failed:', roleRes.err);
+    return res.status(503).json({ error: 'Could not verify your session. Please try again in a moment.' });
+  }
+  if (roleRes.role === 'blocked') {
     return res.status(403).json({ error: 'Account blocked.', code: 'ACCOUNT_BLOCKED' });
   }
-  isAdminUser = roleRes?.role === 'admin';
+  const isAdminUser = roleRes.role === 'admin';
 
   /* ── Per-user cooldown check ── */
-  if (user && isOnCooldown(user.id)) {
+  if (isOnCooldown(user.id)) {
     return res.status(429).json({ error: 'Too many requests. Please wait a moment before trying again.' });
   }
 
-  /* ── Extract metadata and build Claude request ── */
-  let clientBody;
-  try {
-    clientBody = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-  } catch (_) {
-    return res.status(400).json({ error: 'Invalid request body.' });
-  }
-  if (!Array.isArray(clientBody.messages) || clientBody.messages.length === 0) {
-    return res.status(400).json({ error: 'Invalid request body.' });
-  }
-  const meta = clientBody._meta || {};
   /* The server picks the model and its settings (see api/_lib/models.js). */
-  const { body, model, fallbackBody } = buildRequest(clientBody, meta);
+  const { body, model, fallbackBody } = buildRequest(parsed.request, meta);
+
+  const logBase = {
+    user_id: user.id, email: user.email, topic: meta.topic, module: meta.module, lang: meta.lang,
+    request_group_id: meta.request_group_id,
+  };
 
   /* ── Cache lookup ── */
   const cacheKey = getCacheKey(meta, body);
   const cached = getCached(cacheKey);
   if (cached) {
-    console.log(`Cache hit: ${cacheKey}`);
-    if (user && SB_SERVICE_KEY) {
-      try {
-        await sbLog.from('usage_logs').insert({
-            user_id: user.id,
-            email: user.email,
-            topic: meta.topic || '',
-            module: meta.module || '',
-            mode: 'cached',
-            lang: meta.lang || '',
-            input_tokens: 0,
-            output_tokens: 0,
-            estimated_cost: 0,
-            request_group_id: meta.request_group_id || null,
-          });
-      } catch (logErr) {
-        console.error('Usage log (cache) failed:', logErr);
-      }
+    try {
+      await sbLog.from('usage_logs').insert({ ...logBase, mode: 'cached', input_tokens: 0, output_tokens: 0, estimated_cost: 0 });
+    } catch (logErr) {
+      console.error('Usage log (cache) failed:', logErr);
     }
-    stampRequest(user?.id);
+    stampRequest(user.id);
     return res.status(200).json(cached);
   }
 
   /* ── Limits, checked in the database so they hold across every server instance ──
      In-memory counters (isOnCooldown) only see requests that hit the same instance;
-     Vercel runs many, so the real limits are counted in usage_logs. Each request
-     reserves its row *before* calling Claude (mode 'pending'), so requests still in
-     flight count too. Admins are exempt. */
+     Vercel runs many, so the real limits are counted in usage_logs.
+
+     Order matters: each request first writes its row (mode 'pending', with what it is
+     expected to cost) and then counts the others. Checking first let a batch of
+     simultaneous requests all pass before any of them had been written down.
+     Admins are exempt. If the count can't be done, the request is refused. */
   let reservationId = null;
-  if (user && sbLog && !isAdminUser) {
-    const limitRes = await limitsP; // already running since the start of the request
-    if (limitRes.err) console.error('Limit check failed (non-blocking):', limitRes.err);
-    if (limitRes.verdict) {
-      const verdict = limitRes.verdict;
-      const isEs = (meta.lang || '') === 'es';
-      return res.status(429).json({ ...verdict, error: isEs ? verdict.errorEs : verdict.errorEn, errorEs: undefined, errorEn: undefined });
-    }
-  }
-  /* The reservation is written while Claude is already working, instead of making
-     Claude wait for it. It still lands within milliseconds, long before the answer. */
-  let reservationP = Promise.resolve();
-  if (user && sbLog) {
-    reservationP = Promise.resolve(sbLog.from('usage_logs').insert({
-      user_id: user.id, email: user.email, topic: meta.topic || '', module: meta.module || '',
-      mode: PENDING, lang: meta.lang || '', input_tokens: 0, output_tokens: 0, estimated_cost: 0,
-      request_group_id: meta.request_group_id || null,
-    }).select('id').single())
-      .then(({ data: row }) => { reservationId = row?.id || null; })
-      .catch((resErr) => { console.error('Usage reservation failed (non-blocking):', resErr); });
-  }
-  /* If the request ends without a usage row being filled in, drop the reservation. */
   const releaseReservation = async () => {
-    await reservationP;
-    if (!reservationId || !sbLog) return;
+    if (!reservationId) return;
     try { await sbLog.from('usage_logs').delete().eq('id', reservationId); } catch (_) { /* ignore */ }
     reservationId = null;
+  };
+  try {
+    const { data: row, error: resErr } = await sbLog.from('usage_logs')
+      .insert({ ...logBase, mode: PENDING, input_tokens: 0, output_tokens: 0, estimated_cost: expectedCost(model, body) })
+      .select('id').single();
+    if (resErr) throw resErr;
+    reservationId = row.id;
+    const verdict = isAdminUser ? null : await checkLimits(sbLog, user.id, { ownId: reservationId });
+    if (verdict) {
+      await releaseReservation();
+      const { errorEs, errorEn, ...rest } = verdict;
+      return res.status(429).json({ ...rest, error: meta.lang === 'es' ? errorEs : errorEn });
+    }
+  } catch (limitErr) {
+    console.error('Limit check failed:', limitErr);
+    await releaseReservation();
+    return res.status(503).json({ error: 'Service unavailable. Please try again in a moment.' });
+  }
+
+  /* Replaces the reservation with what the request really cost. */
+  const recordUsage = async (usedModel, usage) => {
+    if (!usage) return;
+    const { error: logErr } = await sbLog.from('usage_logs').update({
+      ...logBase,
+      mode: meta.mode,
+      input_tokens: (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0),
+      output_tokens: usage.output_tokens || 0,
+      estimated_cost: estimateCost(usedModel, usage),
+    }).eq('id', reservationId);
+    if (logErr) console.error('Usage log failed:', logErr);
+    reservationId = null; // done with it: from here on the row must not be deleted
   };
 
   /* ── Call Claude API with retry ── */
   try {
-    stampRequest(user?.id);
+    stampRequest(user.id);
 
     const send = (payload) => fetchWithRetry('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -343,7 +326,6 @@ async function handler(req, res) {
     let usedModel = model;
     let claudeRes = await send(body);
     let data = await claudeRes.json();
-    await reservationP;
 
     /* Plan B: if the new model or one of its new fields is rejected, retry once on the previous model. */
     if ((claudeRes.status === 400 || claudeRes.status === 404) && fallbackBody.model) {
@@ -353,47 +335,22 @@ async function handler(req, res) {
       data = await claudeRes.json();
     }
 
-    if (claudeRes.status === 200 && data.stop_reason === 'refusal') {
+    /* Provider errors (billing, keys, quotas) are for the server log, not for users. */
+    if (claudeRes.status !== 200) {
+      console.error(`Claude API answered ${claudeRes.status}:`, data?.error?.type, data?.error?.message);
       await releaseReservation();
+      return res.status(502).json({ error: 'Failed to reach Claude API. Please try again.' });
+    }
+
+    await recordUsage(usedModel, data.usage); // refusals are billed too, so they count
+    await releaseReservation();               // only if there was no usage to record
+
+    if (data.stop_reason === 'refusal') {
       return res.status(422).json({ error: { message: 'refusal' }, code: 'REFUSAL' });
     }
     data = cleanResponse(data);
-
-    /* ── Store in cache ── */
-    if (claudeRes.status === 200) setCache(cacheKey, data);
-
-    /* ── Log usage ── */
-    if (user && SB_SERVICE_KEY && data.usage) {
-      const inputTokens = (data.usage.input_tokens || 0) + (data.usage.cache_read_input_tokens || 0) + (data.usage.cache_creation_input_tokens || 0);
-      const outputTokens = data.usage.output_tokens || 0;
-      const cost = estimateCost(usedModel, data.usage);
-
-      try {
-        const row = {
-          user_id: user.id,
-          email: user.email,
-          topic: meta.topic || '',
-          module: meta.module || '',
-          mode: meta.mode || '',
-          lang: meta.lang || '',
-          input_tokens: inputTokens,
-          output_tokens: outputTokens,
-          estimated_cost: cost,
-          request_group_id: meta.request_group_id || null,
-        };
-        if (reservationId) {
-          await sbLog.from('usage_logs').update(row).eq('id', reservationId);
-          reservationId = null;
-        } else {
-          await sbLog.from('usage_logs').insert(row);
-        }
-      } catch (logErr) {
-        console.error('Usage log failed:', logErr);
-      }
-    }
-
-    await releaseReservation();
-    return res.status(claudeRes.status).json(data);
+    setCache(cacheKey, data);
+    return res.status(200).json(data);
   } catch (err) {
     await releaseReservation();
     console.error('Claude API error:', err);

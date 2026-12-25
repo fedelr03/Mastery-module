@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { loadWithFakeSupabase, call, fakeDb } from './helpers.js';
 
-let db; let api; let log;
+let db; let api; let log; let deleteError;
 const old = '2026-01-01T00:00:00Z';
 beforeEach(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = 's';
-  log = [];
+  log = []; deleteError = null;
   const users = [
     { id: 'adm', email: 'a@x', created_at: old, email_confirmed_at: old },
     { id: 'p1', email: 'p1@x', created_at: old, email_confirmed_at: null },
@@ -29,7 +29,7 @@ beforeEach(() => {
         listUsers: async () => ({ data: { users } }),
         getUserById: async (id) => ({ data: { user: users.find((u) => u.id === id) } }),
         updateUserById: async (id) => { log.push('confirm ' + id); return {}; },
-        deleteUser: async (id) => { log.push('delete ' + id); return {}; },
+        deleteUser: async (id) => { log.push('delete ' + id); return { error: deleteError }; },
       },
     },
   };
@@ -61,6 +61,21 @@ describe('/api/admin-users', () => {
   });
   it('only lets the role be set to user or blocked', async () => {
     expect((await call(api, { token: 'adm', body: { action: 'role', ids: ['c1'], role: 'admin' } })).status).toBe(400);
+  });
+  it('keeps the block when an account can not be deleted', async () => {
+    db.tables.profiles.find((p) => p.id === 'c1').role = 'blocked';
+    deleteError = new Error('nope');
+    const r = await call(api, { token: 'adm', body: { action: 'delete', ids: ['c1'] } });
+    expect(r.body.failed).toHaveLength(1);
+    expect(db.tables.profiles.find((p) => p.id === 'c1').role).toBe('blocked');
+  });
+  it('says so instead of silently ignoring users past the maximum', async () => {
+    const ids = Array.from({ length: 201 }, (_, i) => 'x' + i);
+    expect((await call(api, { token: 'adm', body: { action: 'confirm', ids } })).status).toBe(400);
+  });
+  it('survives odd bodies', async () => {
+    for (const b of ['null', '{', '[]', null]) expect((await call(api, { token: 'adm', body: b })).status).toBe(400);
+    expect((await call(api, { token: 'adm', body: { action: 'stats', tzOffset: 1e18 } })).status).toBe(200);
   });
   it('stats count every row except in-flight reservations', async () => {
     const r = await call(api, { token: 'adm', body: { action: 'stats', tzOffset: 0 } });
